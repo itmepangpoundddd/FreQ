@@ -1,0 +1,61 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+PASS: the Add tab has the live-stream link box — .!ctkframe3.!ctkframe2.!ctkframe.!ctkframe.!canvas.!ctkscrollableframe.!ctkframe8.!ctkentry
+PASS: there is an optional name box
+PASS: the button says what it does — Add Stream to Queue
+PASS: the button is wired to _add_stream
+PASS: an empty box is refused with a warning — [('warn', ('Add stream', 'Paste an .m3u8 link first.'))]
+PASS: a bare scheme is refused — []
+PASS: plain text is refused rather than queued — [('error', ('Add stream', 'That is not a usable stream link.\n\nPaste an http:// or https:// .m3u8 (HLS) address, or point \nat a local .m3u8 file.'))]
+  ✅  Added: Studio feed — Live stream
+PASS: the pasted playlist becomes one queue item — 1
+PASS: it is a stream item — stream
+PASS: the link is stored — C:\Users\SOCIET~1\AppData\Local\Temp\hls_src_aog_2w7s\live.m3u8
+PASS: wrapping quotes were stripped
+PASS: it has no length (live) — 0.0
+PASS: the typed name is used — Studio feed
+PASS: the boxes are cleared after adding
+PASS: the operator is told where it landed — ['Live stream added (#1)']
+  ✅  Added: live — Live stream
+PASS: an unnamed link is labelled from the link — live
+PASS: the row is stamped LIVE, not 00:00 — ['1.', '08:17:52–08:17:52', 'LIVE', 'live', 'Live stream']
+PASS: the row wears the 📡 badge — broadcast
+
+  🎵  Now playing: Studio feed — Live stream
+     ⏱️  Duration: 00:00
+     📍  Position: 1/1
+PASS: pressing play starts the live feed — engine=wasapi
+PASS: the player shows a live item, not a length — LIVE
+PASS: the status says it is live — Live stream · aac
+PASS: audio really flows (position advances) — 0.20 → 1.80 s
+PASS: a live item has no fixed duration — 0.0
+PASS: stop ends playback
+PASS: stop leaves no feeder thread running
+PASS: a real http .m3u8 link probes successfully — aac
+PASS: the probe names the codec — aac
+
+  🎵  Now playing: Live URL — Live stream
+     ⏱️  Duration: 00:00
+     📍  Position: 1/1
+PASS: an http link plays on air too
+PASS: the http feed is advancing — 0.00 → 1.38 s
+PASS: a dead link fails the probe — C:\Users\SOCIET~1\AppData\Local\Temp\hls_src_aog_2w7s\nope.m3u8: No such file or directory
+PASS: the failure comes with a reason — C:\Users\SOCIET~1\AppData\Local\Temp\hls_src_aog_2w7s\nope.m3u8: No such file or directory
+
+  🎵  Now playing: Dead feed — Live stream
+     ⏱️  Duration: 00:00
+     📍  Position: 1/1
+PASS: a dead feed does not go on air
+PASS: the operator sees it failed — Stream failed: C:\Users\SOCIET~1\AppData\Local\Temp\hls_src_aog_2w7s\nope.m3u8: No such file or directory / ['Live stream added (#1)', 'Stream failed: C:\\Users\\SOCIET~1\\AppData\\Local\\Temp\\hls_src_aog_2w7s\\nope.m3u8: No such fi']
+PASS: the failed item is not left marked as on air — index=-1 playing=False
+  💾  Saved → radio_queue.freq
+  📂  Loaded from radio_queue.freq (1 songs in queue, 1 in library)
+PASS: the stream item comes back from the playlist file — 1
+PASS: it is still a stream after reloading — stream
+PASS: its link survived the round trip — http://127.0.0.1:64388/live.m3u8
+PASS: Edit on a live row explains there is nothing to cut — [('info', ('Edit audio', 'This item has no local audio file yet.\nPlay it once so it is downloaded, then edit it.'))]
+  💾  Saved → radio_queue.freq
+
+==============================================================
+  38/38 checks passed
+==============================================================

@@ -228,7 +228,7 @@ try:
     check("the picker really opened for the playlist", inst == 1, f"{inst} dialog(s)")
     check("cancel restores the Add Playlist button",
           app.btn_yt_playlist.cget("state") == "normal"
-          and app.btn_yt_playlist.cget("text") == "📋 Add Playlist",
+          and app.btn_yt_playlist.cget("text") == "Add Playlist",
           f"{app.btn_yt_playlist.cget('state')} / {app.btn_yt_playlist.cget('text')}")
 
     inst, added, calls = import_via_dialog(None, total=1, entries=ENTRIES[:1], timeout=2.0)

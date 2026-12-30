@@ -1,0 +1,71 @@
+invalid command name "1323810086912update"
+    while executing
+"1323810086912update"
+    ("after" script)
+invalid command name "1323810087168_windows_set_titlebar_icon"
+    while executing
+"1323810087168_windows_set_titlebar_icon"
+    ("after" script)
+invalid command name "1323814286272check_dpi_scaling"
+    while executing
+"1323814286272check_dpi_scaling"
+    ("after" script)
+invalid command name "1323871923840_check_if_scrollbars_needed"
+    while executing
+"1323871923840_check_if_scrollbars_needed"
+    ("after" script)
+invalid command name "1323889751424_check_if_scrollbars_needed"
+    while executing
+"1323889751424_check_if_scrollbars_needed"
+    ("after" script)
+invalid command name "1323871213120<lambda>"
+    while executing
+"1323871213120<lambda>"
+    ("after" script)
+invalid command name "1323891023104_tick"
+    while executing
+"1323891023104_tick"
+    ("after" script)
+invalid command name "1323891905216_start_progress_timer"
+    while executing
+"1323891905216_start_progress_timer"
+    ("after" script)
+PASS: add returns event
+PASS: events kept sorted by offset
+PASS: rejects negative offset
+PASS: rejects non-numeric offset
+PASS: rejects None offset
+PASS: clear empties log
+PASS: sanitize strips illegal chars
+PASS: sanitize collapses whitespace, strips outer dots (inner dots kept)
+PASS: sanitize truncates long names
+PASS: empty becomes Untitled
+PASS: artist-title format
+PASS: index is zero-padded
+PASS: three segments produced — 3
+PASS: files named from real metadata — ['track_001 - The Band - First Song.wav', 'track_002 - AB - Second Song Deluxe.wav', 'track_003 - Live Talk.wav']
+PASS: segment durations consistent
+PASS: first segment runs from 0 to next offset — 0.0..25.0
+PASS: last segment runs to EOF — end=60.0
+PASS: cut file duration matches (~25 s) — 25.02s
+PASS: cut file duration matches (~15 s) — 15.00s
+PASS: segments carry kind tags
+PASS: no events -> no files
+PASS: None events -> no files
+PASS: missing file -> no files
+PASS: past-EOF dropped, near-duplicates merged — ['track_001 - Z.wav', 'track_002 - X.wav']
+PASS: tiny tail segment dropped — ['track_001 - Head.wav']
+PASS: progress callback fires per event — [(1, 3), (2, 3), (3, 3)]
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+PASS: air-check auto checkbox exists and defaults OFF
+PASS: air-check native recorder methods exist
+PASS: air-check source defaults to master output — master
+PASS: air-check controls exist
+  📂  Loaded from radio_queue.freq (0 songs in queue, 0 in library)
+  💾  Saved → radio_queue.freq
+PASS: persist carries auto_onair=True — {'scheduled': False, 'start': '18:00', 'end': '20:00', 'folder': '', 'source': 'master', 'mp3': False, 'keep_days': '14', 'auto_onair': True}
+PASS: persist carries the aircheck block — ['auto_onair', 'end', 'folder', 'keep_days', 'mp3', 'scheduled', 'source', 'start']
+PASS: restore reads auto_onair back
+
+33/33 passed

@@ -1,0 +1,37 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+PASS: dialog offers exactly three answers (all / first / range) — ['all', 'first', 'range']
+PASS: the new option is labelled "Add only first video in the playlist" — Add only first video in the playlist
+PASS: the playlist's opening track is shown next to the option
+PASS: choosing it relabels the confirm button —   Add First Video  
+PASS: confirming returns "first" — first
+PASS: confirming closes the dialog
+PASS: Enter confirms the highlighted choice — first
+PASS: Esc cancels — None
+PASS: Esc closes the dialog
+PASS: a large playlist's dialog is not clipped (buttons fit) — h=420 req=419
+PASS: a long first-video title does not clip the buttons — h=429 req=429
+  ✅  Added: Video 1 — Uploader
+PASS: "+ Add Video" asks the playlist question when given a playlist link — 1 dialog(s)
+PASS: the dialog is told how many videos the playlist holds — {'total': 12, 'first_title': 'Video 1'}
+PASS: the dialog is told which video opens the playlist — {'total': 12, 'first_title': 'Video 1'}
+PASS: "Add only first video" fetches entry #1 and nothing else — [(1, 1)]
+PASS: "Add only first video" adds exactly one song — 1 added
+  ✅  Added: Video 1 — Uploader
+PASS: preset 'all' still fetches (1, 12) — [(1, 12)]
+  ✅  Added: Video 2 — Uploader
+PASS: preset (2, 5) still fetches (2, 5) — [(2, 5)]
+PASS: cancel fetches nothing and adds nothing — calls=[] added=0
+PASS: the picker really opened for the playlist — 1 dialog(s)
+PASS: cancel restores the Add Playlist button — normal / Add Playlist
+  ✅  Added: Video 1 — Uploader
+PASS: a one-video playlist asks nothing — 0 dialog(s)
+PASS: a one-video playlist imports that video — calls=[(1, 1)] added=1
+  📥  Fetching 1 songs (#1-#1)...
+  ✅  [1/1] Title of v01
+  📊  Got 1 songs from range
+PASS: the real slicer returns exactly one song for #1-#1 — 1 song(s)
+PASS: the real slicer contacts only the FIRST video — ['https://www.youtube.com/watch?v=v01']
+PASS: the returned song is the playlist's opening video — https://www.youtube.com/watch?v=v01
+
+26/26 passed

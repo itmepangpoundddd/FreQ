@@ -183,7 +183,7 @@ texts = [str(canvas.itemcget(i, "text")) for i in items
          if canvas.type(i) == "text"]
 check("the row is stamped LIVE, not 00:00", "LIVE" in texts, str(texts))
 check("the row wears the 📡 badge",
-      app._queue_row_icon(app.rq.queue[0]) == "📡",
+      app._queue_row_icon(app.rq.queue[0]) == "broadcast",
       app._queue_row_icon(app.rq.queue[0]))
 
 # 5. press play: probe, then real live audio

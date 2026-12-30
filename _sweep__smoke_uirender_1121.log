@@ -1,0 +1,50 @@
+  ok   module exposes the five rasterisers
+  ok   spectrum frame size
+  ok   spectrum background is the requested colour
+  ok   spectrum lit bar is coloured
+  ok   spectrum empty bar stays dark
+  ok   spectrum peak marker is drawn above the bar
+  ok   vu_meter frame size
+  ok   vu_meter first lit segment is the ok colour
+  ok   vu_meter off segment is the off colour
+  ok   vu_meter background is the requested colour
+  ok   vu_meter hold marker is white when held
+  ok   strip_meter frame size
+  ok   strip_meter L row is lit
+  ok   strip_meter R row is dark
+  ok   strip_meter far segment is dark
+  ok   editor_wave frame size
+  ok   editor_wave column is the wave colour
+  ok   editor_wave column spans mid - hi*amp .. mid - lo*amp
+  ok   editor_wave above the wave is background
+  ok   editor_wave has the centre grid line
+  ok   editor_wave with no peaks is only background + grid
+  ok   wave_bars frame size
+  ok   wave_bars left half is the played colour
+  ok   wave_bars right half is the wave colour
+  ok   wave_bars top row is background
+  ok   wave_bars with no samples is all background
+  ok   bad frame size raises ValueError
+  ok   short palette raises ValueError
+  ok   ui_render.ready() is True with native + Pillow
+  ok   ui_render.rgb parses hex colours
+  ok   ui_render.spectrum returns a frame
+  ok   ui_render returns None on bad input
+  ok   visualizer draws ONE image item on the native path
+  ok   visualizer blitter remembers the item
+  ok   visualizer updates the same item in place
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  ok   VU meter draws one image item
+  ok   VU meter keeps its dB scale and L/R labels
+  ok   VU meter updates the same image item in place
+  ok   VU meter clear() keeps labels out and next draw rebuilds
+  ok   queue waveform draws ONE image item
+  ok   queue waveform updates the same item in place
+  ok   queue waveform clear() empties the canvas
+  ok   visualizer falls back to Tk rectangles without native
+  ok   waveform falls back to Tk rectangles without native
+  ok   VU meter falls back to Tk items without native
+
+==============================================================
+  45/45 checks passed
+==============================================================

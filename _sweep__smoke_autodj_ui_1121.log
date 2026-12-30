@@ -1,0 +1,11 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+PASS: the queue header has a 🤖 Fill button — Fill
+PASS: pressing it adds ten songs — queue 11
+PASS: the songs it added are real copies — no duplicate ids
+PASS: the library does not grow — 12
+PASS: the item on air does not move — index 0
+PASS: the operator is told what happened — ['Auto-DJ added 10 songs']
+PASS: an empty library says so instead of doing nothing silently — ['Auto-DJ: nothing eligible to add']
+
+7/7 checks passed

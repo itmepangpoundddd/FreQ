@@ -503,7 +503,8 @@ try:
           bool(app.asrun.last_error) and app._asrun_begin is not None)
     app._refresh_asrun(force=True)
     check("tab summary reports the write failure",
-          "⚠️" in app.asrun_summary_label.cget("text"))
+          bool(app.asrun.last_error)
+          and str(app.asrun.last_error) in app.asrun_summary_label.cget("text"))
     app.asrun.configure(folder=str(good_folder))
     app.asrun.last_error = ""
 
@@ -552,7 +553,7 @@ try:
     buttons = list(action_row.winfo_children())
     labels = [b.cget("text") for b in buttons]
     check("the action row has a Refresh button first and five ops",
-          labels[0] == "🔄 Refresh" and len(buttons) == 6, str(labels))
+          labels[0] == "Refresh" and len(buttons) == 6, str(labels))
     tips = []
     for b in buttons:
         target = getattr(b, "_canvas", None) or b
@@ -600,7 +601,7 @@ try:
     try:
         app._asrun_verify_now()
         check("Verify button reports a clean chain",
-              "✅" in shown.get("t", ""), str(shown))
+              "As-run verify" in shown.get("t", "") and "intact" in shown.get("b", ""), str(shown))
         # make it dirty, then verify again
         line_path = Path(app.asrun.day_file(day))
         text = line_path.read_text(encoding="utf-8").splitlines()
@@ -608,7 +609,7 @@ try:
         shown.clear()
         app._asrun_verify_now()
         check("Verify button reports a broken chain",
-              "⚠️" in shown.get("t", "") and "manifest" in shown.get("b", ""),
+              "As-run verify" in shown.get("t", "") and "manifest" in shown.get("b", ""),
               str(shown.get("t")) + " · " + str(shown.get("b", ""))[:80])
     finally:
         gui_mod.messagebox.showinfo, gui_mod.messagebox.showwarning = real_info, real_warn

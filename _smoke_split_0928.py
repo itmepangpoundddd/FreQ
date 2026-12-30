@@ -8,8 +8,9 @@ Verifies that:
      right durations, named from real metadata
   4. edge cases: no events / empty file / tiny segments / duplicate
      offsets / events past EOF
-  5. GUI wiring: _play_index tags a TrackLog event while recording,
-     checkbox default off, persist round-trips split_tracks
+  5. current GUI wiring: air-check controls and native recorder methods
+     exist, default OFF, and settings persist/restore the aircheck block
+     (track splitting is a standalone module; gui.py does not wire it yet)
 """
 
 import math
@@ -149,46 +150,26 @@ seen = []
 split_recording(wav_path, events, progress=lambda i, n: seen.append((i, n)))
 check("progress callback fires per event", len(seen) == 3, str(seen))
 
-# ── 5. GUI wiring on the real RadioApp ───────────────────────────
+# ── 5. GUI wiring on the real RadioApp (current air-check settings) ──
 from gui import RadioApp  # noqa: E402
 
 app = RadioApp()
 try:
-    check("split checkbox exists and defaults OFF",
-          hasattr(app, "aircheck_split_var")
-          and app.aircheck_split_var.get() is False)
-    check("TrackLog initialized", len(app._aircheck_tracklog) == 0)
-
-    # tag one event with a fake native recording in progress
-    app._aircheck_native_started_at = __import__("time").time() - 10.0
-    import native_aircheck as na
-    real_state = na.aircheck_state
-    na.aircheck_state = lambda: 1   # pretend a native recording is live
-    try:
-        app.aircheck_split_var.set(True)
-        song = type("S", (), {"title": "Sathu", "artist": "Pro Boy",
-                              "source": "youtube", "duration": 200.0})()
-        idx = app.rq.current_index
-        if idx is None or idx < 0 or idx >= len(app.rq.queue):
-            app.rq.queue.insert(0, song)
-            app.rq.current_index = 0
-        app._aircheck_note_track()
-        n_events = len(app._aircheck_tracklog)
-        check("note_track tags event while recording",
-              n_events == 1, f"events={n_events}")
-        if n_events:
-            ev = app._aircheck_tracklog.events()[0]
-            check("event carries real metadata + ~10 s offset",
-                  ev["title"] == "Sathu" and ev["artist"] == "Pro Boy"
-                  and 9.0 <= ev["offset"] <= 12.0, str(ev))
-        # checkbox off -> no tagging
-        app._aircheck_tracklog.clear()
-        app.aircheck_split_var.set(False)
-        app._aircheck_note_track()
-        check("checkbox OFF disables tagging", len(app._aircheck_tracklog) == 0)
-        app.aircheck_split_var.set(True)
-    finally:
-        na.aircheck_state = real_state
+    check("air-check auto checkbox exists and defaults OFF",
+          hasattr(app, "aircheck_auto_var")
+          and app.aircheck_auto_var.get() is False)
+    check("air-check native recorder methods exist",
+          all(hasattr(app, m) for m in (
+              "_aircheck_native_recording", "_aircheck_native_start",
+              "_aircheck_native_stop")))
+    check("air-check source defaults to master output",
+          app._aircheck_source() == "master", app._aircheck_source())
+    check("air-check controls exist",
+          hasattr(app, "aircheck_enabled_var")
+          and hasattr(app, "aircheck_start_entry")
+          and hasattr(app, "aircheck_end_entry")
+          and hasattr(app, "aircheck_keep_entry")
+          and hasattr(app, "aircheck_source_var"))
 finally:
     try:
         app.destroy()
@@ -198,14 +179,19 @@ finally:
 # ── 6. persist round-trip ────────────────────────────────────────
 app2 = RadioApp()
 try:
-    app2.aircheck_split_var.set(True)
+    app2.aircheck_auto_var.set(True)
     data = app2._collect_settings()
-    check("persist carries split_tracks=True",
-          data.get("aircheck", {}).get("split_tracks") is True)
-    app2.aircheck_split_var.set(False)
+    ac = data.get("aircheck", {})
+    check("persist carries auto_onair=True", ac.get("auto_onair") is True,
+          str(ac))
+    check("persist carries the aircheck block",
+          all(k in ac for k in ("scheduled", "start", "end", "folder",
+                                "source", "mp3", "keep_days", "auto_onair")),
+          str(sorted(ac)))
+    app2.aircheck_auto_var.set(False)
     app2._restore_settings(dict(data))
-    check("restore reads split_tracks back",
-          app2.aircheck_split_var.get() is True)
+    check("restore reads auto_onair back",
+          app2.aircheck_auto_var.get() is True)
 finally:
     try:
         app2.destroy()

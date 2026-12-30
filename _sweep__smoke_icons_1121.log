@@ -1,0 +1,35 @@
+C:\Users\SocieticsTv\Documents\SFM\SFM\_smoke_icons_1121.py:82: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  alphas = list(pil.getchannel("A").getdata()) if pil is not None else []
+PASS: every UI icon has an SVG source in icons/ — []
+PASS: every UI icon has a baked PNG in icons/ — []
+PASS: every baked PNG is a real, non-empty PNG — []
+PASS: every SVG source is a valid <svg> with a viewBox — []
+PASS: ICON_PATHS lists exactly the icons on disk — 73 icons
+PASS: get_pil_icon returns a 32px RGBA image — (32, 32) RGBA
+PASS: the icon has real, visible pixels — 228 px
+PASS: the icon is tinted to the requested colour — [(255, 0, 0), (255, 0, 0)]
+PASS: the tinted image is cached per name/size/colour
+PASS: a different size is resampled, not cropped
+PASS: get_tk_image returns a CTkImage — CTkImage
+PASS: get_tk_image is cached per name/size/colour
+PASS: cached_icon is the historical alias
+PASS: has_icon is False for an unknown name
+PASS: get_pil_icon returns None for an unknown name
+PASS: get_tk_image returns None for an unknown name
+PASS: the shell paints a known icon as an image, not text — Icons test
+PASS: the shell header holds an icon label with an image
+PASS: the close button uses the close icon
+PASS: footer buttons accept an icon name
+PASS: an unknown icon name falls back to text instead of crashing — not_a_real_icon  Fallback
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+PASS: youtube uncached row -> link icon
+PASS: mic row -> mic icon
+PASS: file row -> folder icon
+PASS: stream row -> broadcast icon
+PASS: note row -> note icon
+PASS: other row -> music note icon
+PASS: every queue row icon exists in icons/
+PASS: no emoji text in gui.py / editor_window.py / keys_tab.py
+PASS: keyboard shortcut rows use icon names from icons/ — ['play', 'next', 'prev', 'forward', 'rewind', 'volume', 'volume_low', 'volume_off', 'save', 'folder_open', 'clipboard', 'refresh', 'ban']
+
+=== 30/30 checks passed ===

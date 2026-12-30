@@ -1,0 +1,34 @@
+PASS: /studio serves a page — 200
+PASS: it is HTML — text/html; charset=utf-8
+PASS: the page is the studio screen — big-screen markup present
+PASS: the page is never cached (it is live) — no-store
+PASS: /api/studio answers with JSON — 200
+PASS: it carries the station's own name — SocieticsTV Radio
+PASS: it carries what is on air — 'Midnight Drive' / True
+PASS: it carries the next song — Sunset Boulevard
+PASS: it reports the status line the window shows — ON AIR
+PASS: the API is not cached either — no-store
+PASS: the clock is the server's, in HH:MM:SS — 08:18:31
+PASS: levels arrive as two numbers — [0.5, 0.25]
+PASS: no measurement → null, not a broken shape
+PASS: garbage levels do not break the screen
+PASS: the screen never touches the player — []
+PASS: there is no way to control the station from the studio URL — 405
+PASS: a broken snapshot still answers 200 with defaults — 200
+PASS: a server with no app still serves the page — SocieticsTV Radio
+PASS: an off-air station reports itself off air — STANDBY
+PASS: a changed snapshot shows on the next fetch — Track Two
+PASS: no logo → the API says so — logo=false
+PASS: and there is no picture to fetch — 404
+PASS: with a logo the API says so — logo=true
+PASS: the logo is served from the prefs folder — 200 image/png
+PASS: a logo copy that was deleted is a 404, not a crash
+PASS: with no as-run log the report is zeros, not an error — 0
+PASS: /report renders as a page — 200
+PASS: the report counts what aired — 1
+PASS: the page names the song and the artist — row rendered
+PASS: the totals show a count, not a Python method — totals card
+PASS: the CSV downloads with a spreadsheet type and a header — text/csv; charset=utf-8
+PASS: reading the report never touches the player — []
+
+32/32 checks passed

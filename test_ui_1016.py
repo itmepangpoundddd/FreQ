@@ -413,10 +413,11 @@ check("the dialog shows a live ON-AIR readout",
 check("the dialog warns when the native engine is idle",
       "Native output is idle" in mc_src)
 check("closing the window applies (no silent discard)",
-      'dialog.protocol("WM_DELETE_WINDOW", apply_and_close)' in mc_src)
+      "window.set_on_close(save_chain)" in mc_src
+      and "def apply_and_close():" in mc_src)
 check("a self-test is exposed to the UI",
       has_method("RadioApp", "_master_chain_selftest")
-      and 'text="Test chain"' in mc_src)
+      and 'window.add_button("Test chain", run_selftest' in mc_src)
 check("the state summary helper exists",
       has_method("RadioApp", "_master_chain_summary"))
 check("Settings shows the chain state under its own button",

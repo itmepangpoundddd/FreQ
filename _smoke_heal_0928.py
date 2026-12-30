@@ -6,8 +6,9 @@ Verifies (deterministic, injected clock — no audio, no Tk):
   2. dry_run plans skip/restart/alert but calls NO callback
   3. active executes the ladder one step per event, cooldown-gated
   4. sustained audio resets the ladder (no skip storms)
-  5. UI wiring on the real RadioApp: mode dropdown exists, settings
-     persist the mode, the default is off
+  5. current GUI wiring: the dry-run Silence Sentinel exists, its Settings
+     switch/seconds/threshold controls work, and settings persist/restore it
+     (the heal ladder is a standalone module; gui.py does not wire it yet)
 """
 
 import os
@@ -152,30 +153,45 @@ clock3.advance(45)
 a = ladder3.handle({"silent_for": 12})
 check("skip available again after its cooldown", a == "skip", f"got {a}")
 
-# ── 5. UI wiring on the real app ─────────────────────────────────
+# ── 5. UI wiring on the real app (current silence-sentinel settings) ──
 from gui import RadioApp  # noqa: E402
 
 app = RadioApp()
 try:
     app.update_idletasks()
-    check("heal ladder constructed off by default",
-          app.sentinel_heal.mode == "off")
-    check("heal mode dropdown exists", hasattr(app, "sentinel_heal_mode_var"))
-    app.sentinel_heal_mode_var.set("dry_run")
-    app._on_sentinel_mode_change()
-    check("settings dropdown changes mode",
-          app.sentinel_heal.mode == "dry_run")
-    persisted = app._collect_settings()["silence_sentinel"]["heal_mode"]
-    check("settings persist carries heal_mode", persisted == "dry_run",
+    snap = app.silence_sentinel.snapshot()
+    check("sentinel created off by default", snap["enabled"] is False,
+          str(snap.get("enabled")))
+    check("sentinel settings controls exist",
+          hasattr(app, "sentinel_enabled_var")
+          and hasattr(app, "sentinel_seconds_entry")
+          and hasattr(app, "sentinel_threshold_slider"))
+    app.sentinel_enabled_var.set(True)
+    app._on_sentinel_toggle()
+    check("settings switch enables the sentinel",
+          app.silence_sentinel.snapshot()["enabled"] is True)
+    app.sentinel_seconds_entry.delete(0, "end")
+    app.sentinel_seconds_entry.insert(0, "12")
+    app._on_sentinel_seconds()
+    app._on_sentinel_threshold(2.0)          # 10^-2 = 0.01 threshold
+    persisted = app._collect_settings()["silence_sentinel"]
+    check("settings persist carries silence_sentinel",
+          persisted["enabled"] is True
+          and persisted["silence_seconds"] == 12.0
+          and abs(persisted["threshold"] - 0.01) < 1e-6,
           str(persisted))
     # restore path
     app._restore_settings({"silence_sentinel": {
-        "enabled": False, "silence_seconds": 10.0, "threshold": 0.004,
-        "heal_mode": "active"}})
-    check("restore applies heal_mode", app.sentinel_heal.mode == "active")
-    app.sentinel_heal_mode_var.set("off")
-    app._on_sentinel_mode_change()
-    check("back to off", app.sentinel_heal.mode == "off")
+        "enabled": False, "silence_seconds": 10.0, "threshold": 0.004}})
+    restored = app.silence_sentinel.snapshot()
+    check("restore applies silence_sentinel settings",
+          restored["enabled"] is False
+          and restored["silence_seconds"] == 10.0
+          and abs(restored["threshold"] - 0.004) < 1e-6,
+          str(restored))
+    app.sentinel_enabled_var.set(False)
+    app._on_sentinel_toggle()
+    check("back to off", app.silence_sentinel.snapshot()["enabled"] is False)
     # structural: the sentinel module must stay action-free
     sent_src = (Path(__file__).parent / "silence_sentinel.py").read_text(
         encoding="utf-8")
@@ -184,6 +200,10 @@ try:
               if t in sent_src]
     check("sentinel module contains no recovery actions", not banned,
           str(banned))
+    heal_src = (Path(__file__).parent / "sentinel_heal.py").read_text(
+        encoding="utf-8")
+    check("heal ladder module stays independent of the GUI",
+          "import gui" not in heal_src and "customtkinter" not in heal_src)
 finally:
     try:
         app.destroy()

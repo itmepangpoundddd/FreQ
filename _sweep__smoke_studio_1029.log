@@ -1,0 +1,66 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+PASS: the toolbar has the Studio button
+PASS: clicking it opens the studio display
+PASS: the state is safe with an empty queue — next='—'
+PASS: nothing airs → OFF AIR in the window — OFF AIR
+PASS: the screen reports the song on air — 'Track One' / 'First Artist'
+PASS: and its length in seconds — 200.0
+PASS: next up is the following song — 'Track Two' / 'Second Artist  ·  02:35'
+PASS: the window shows that title — Track One
+PASS: the window shows the next song — Track Two
+PASS: a skip-flagged next song is stepped over — Track Three
+  📝  Note added at position 1: Station ID break
+PASS: a stop note reads STOP AT NOTE, not a song — '⏸  STOP AT NOTE' / 'Station ID break'
+PASS: playback lights the ON AIR lamp
+PASS: the lamp text flips to ON AIR — ON AIR
+PASS: an ad break is named in the header — AD BREAK
+PASS: a jingle is named too — JINGLE
+PASS: stopping returns the lamp to OFF AIR — OFF AIR
+PASS: the meter is fed from the cached tick levels, not a fresh tap — (0.5, 0.25)
+PASS: the meter accepts the levels — (0.5, 0.25)
+PASS: the meter draws meters and a scale — 15
+PASS: a missing measurement paints silence, not a crash — (0.0, 0.0)
+PASS: the wall clock runs in HH:MM:SS — 08:18:25
+PASS: the header starts with the FreQ mark — FreQ
+PASS: a renamed station shows on the header — SocieticsTV Radio
+PASS: the name is kept in the operator's prefs file — SocieticsTV Radio
+PASS: an empty name falls back to the mark — FreQ
+PASS: a long name is cut to fit the header — 28
+PASS: a station logo can be put in the header
+PASS: the logo is fitted to the header, not drawn at full size — (150, 33)
+PASS: it keeps the picture's shape (no squashing) — (150, 33)
+PASS: the header really shows it — pack
+PASS: the station name still shows beside the logo — SocieticsTV Radio
+PASS: the picture is copied into FreQ's own folder — studio_logo.png
+PASS: the header reads that copy, not the file that was picked — studio_logo.png
+PASS: deleting the original picture leaves the logo intact — studio_logo.png
+PASS: a file that is not an image is refused and the header stays put
+PASS: picking another picture replaces the old copy
+PASS: F11 goes fullscreen
+PASS: Esc leaves fullscreen
+PASS: the screen menu lists every display — ['Display 1', 'Display 2']
+PASS: each menu line names the screen and its size — Display 1  ·  1920×1080  (main)
+PASS: picking a screen moves the display there and goes fullscreen — 1 / True
+PASS: the window is placed on that screen's own area — 1280x720+1920+0
+PASS: the choice is remembered for the next window — 1
+PASS: a screen that is not there is refused and nothing moves
+PASS: a value that is not a number is refused too
+PASS: Esc leaves fullscreen but stays on the chosen screen
+PASS: a new window opens on the screen chosen last time — 1180x680+1920+0
+PASS: with no screen list the window still offers one screen — [{'index': 0, 'name': 'Primary screen', 'x': 0, 'y': 0, 'width': 1366, 'height': 768, 'primary': True}]
+PASS: and picking it still works
+PASS: the display never starts, stops or seeks the player — []
+PASS: closing the window is clean
+PASS: clicking again reopens it
+PASS: the re-opened window reads the saved station name — SocieticsTV Radio
+PASS: the re-opened window reads the saved logo — (34, 34)
+PASS: it reads the stored copy, not a file that was picked — studio_logo.jpg
+PASS: removing the logo leaves the name in the header
+PASS: and takes our copy with it — studio_logo.jpg
+PASS: asking again raises the same window (one display only)
+PASS: the prefs keep only the file name, not a path — studio_logo.png
+PASS: the logo is still found after the prefs folder moves — profile_moved\studio_logo.png
+PASS: an absolute path from an older build is taken over by name — studio_logo.png
+
+61/61 checks passed

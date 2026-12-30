@@ -1,0 +1,8 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  ✅ no false positives while idle — 0 records
+  ✅ stall logged as WARNING — 1 record(s): [watchdog] UI thread stalled > 0.25s — stack of the blocked main thread:
+  ✅ stack trace names the blocking code — stack captured
+  ✅ resume logged after the stall — [watchdog] UI thread resumed after stall (gap 0.01s)
+  ✅ watcher thread stops cleanly — alive=False
+
+summary: 5/5 passed

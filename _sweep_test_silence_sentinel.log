@@ -1,0 +1,63 @@
+SILENCE (dry-run): output silent for 3.0s (peak 0.0000 <= 0.0040)
+SILENCE (dry-run): output silent for 1.5s (peak 0.0040 <= 0.0040)
+SILENCE (dry-run): output silent for 2.0s (peak 0.0000 <= 0.0040)
+SILENCE (dry-run): output silent for 2.0s (peak 0.0000 <= 0.0040)
+SILENCE (dry-run): output silent for 2.0s (peak 0.0000 <= 0.0040)
+SILENCE (dry-run): output silent for 2.0s (peak 0.0000 <= 0.0040)
+SILENCE (dry-run): output silent for 2.0s (peak 0.0000 <= 0.0040)
+SILENCE (dry-run): output silent for 3.0s (peak 0.0000 <= 0.0050)
+SILENCE (dry-run): output silent for 1.5s (peak 0.0000 <= 0.0040)
+on_silence callback failed
+Traceback (most recent call last):
+  File "C:\Users\SocieticsTv\Documents\SFM\SFM\silence_sentinel.py", line 197, in _fire
+    callback(info)
+    ~~~~~~~~^^^^^^
+  File "C:\Users\SocieticsTv\Documents\SFM\SFM\test_silence_sentinel.py", line 220, in boom
+    raise RuntimeError("handler exploded")
+RuntimeError: handler exploded
+SILENCE (dry-run): output silent for 1.0s (peak 0.0000 <= 0.0040)
+
+=== Silence Sentinel suite (dry-run, fake silence) ===
+
+  ✅ [sentinel] disabled by default → never fires
+  ✅ [sentinel] disabled → snapshot enabled=False
+  ✅ [sentinel] quiet 2.5s < 3s → no fire yet
+  ✅ [sentinel] dead air 3.5s → fired
+  ✅ [sentinel] event is dry-run
+  ✅ [sentinel] silent_for ≈ window
+  ✅ [sentinel] peak/threshold recorded
+  ✅ [sentinel] quiet passage (loud every 0.5s) → no fire
+  ✅ [sentinel] levels=None (no tap data) → never fires
+  ✅ [sentinel] stopped playback + zeros → not dead air, no fire
+  ✅ [sentinel] mic on air + silent music → no fire
+  ✅ [sentinel] peak == threshold counts as silence
+  ✅ [sentinel] peak just above threshold = audio, no fire
+  ✅ [sentinel] 120s dead air, 30s gap → one alert per gap (4)
+  ✅ [sentinel] internal counter matches callbacks
+  ✅ [sentinel] gap > dead-air length → exactly 1 alert
+  ✅ [sentinel] config change resets window → no instant fire
+  ✅ [sentinel] fires again after full window post-re-arm
+  ✅ [sentinel] stop() → no more events
+  ✅ [sentinel] stop() → disabled + window cleared
+  ✅ [sentinel] callback exception never escapes observe()
+  ✅ [sentinel] sentinel still counting after callback failure
+  ✅ [dry-run] sentinel imports no playback module
+  ✅ [dry-run] sentinel never calls an engine-shaped API
+  ✅ [dry-run] sentinel exposes no playback-mutating method
+  ✅ [gui] _update_progress taps the loopback exactly once
+  ✅ [gui] _update_progress feeds the sentinel
+  ✅ [gui] sentinel default is OFF (env-gated)
+  ✅ [gui-settings] sentinel_enabled_var
+  ✅ [gui-settings] sentinel_seconds_entry
+  ✅ [gui-settings] sentinel_threshold_slider
+  ✅ [gui-settings] sentinel_events_label
+  ✅ [gui-settings] _on_sentinel_toggle
+  ✅ [gui-settings] _on_sentinel_seconds
+  ✅ [gui-settings] _on_sentinel_threshold
+  ✅ [gui-settings] _refresh_sentinel_status
+  ✅ [gui-settings] "silence_sentinel": {
+  ✅ [gui-settings] settings.get("silence_sentinel", {})
+  ✅ [gui-settings] threshold math (-48 dB default)
+  ✅ [sentinel] real-clock smoke: fires with monotonic clock
+
+=== Summary: 40/40 passed — all green ✅

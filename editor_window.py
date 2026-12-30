@@ -36,6 +36,16 @@ from audio_editor import (
 )
 from theme import COLORS
 from tooltips import ToolTip
+import ui_render
+
+
+def _ui_icon(name: str, size: int = 14, color: str = None):
+    """SVG-based icon (tinted CTkImage) or None when unavailable."""
+    try:
+        from icons import get_tk_image
+        return get_tk_image(name, size, color or COLORS["text"])
+    except Exception:
+        return None
 
 WAVE_BG = "#0d1219"
 WAVE_COLOR = COLORS["accent"]
@@ -140,6 +150,7 @@ class EditorWindow(ctk.CTkToplevel):
         self._play_origin = 0
         self._tick_job = None
         self._wave_items: list = []
+        self._wave_blitter = None
         self._prefs = load_prefs()
         # Level analysis is cached: scanning a 4-minute track takes ~30 ms, and
         # doing that on every playhead tick held the audio buffer locked half
@@ -189,7 +200,8 @@ class EditorWindow(ctk.CTkToplevel):
         ToolTip(self.device_box, text="Monitor device",
                 description="Preview plays on this device — the program "
                             "output keeps its own device")
-        ctk.CTkButton(monitor, text="↻", width=30, height=28, corner_radius=6,
+        ctk.CTkButton(monitor, text="", image=_ui_icon("refresh", 14, COLORS["text"]),
+                      width=30, height=28, corner_radius=6,
                       fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
                       command=self._refresh_devices).pack(side="left", padx=(4, 8))
         ctk.CTkLabel(monitor, text="Vol", font=ctk.CTkFont(size=10),
@@ -202,14 +214,16 @@ class EditorWindow(ctk.CTkToplevel):
         transport = ctk.CTkFrame(self, fg_color="transparent")
         transport.pack(fill="x", padx=12, pady=(0, 4))
         self.btn_play = ctk.CTkButton(
-            transport, text="▶  Play", width=104, height=30, corner_radius=6,
+            transport, text="Play", image=_ui_icon("play", 14, "#ffffff"),
+            compound="left", width=104, height=30, corner_radius=6,
             fg_color=COLORS["green"], hover_color=COLORS["green_hover"],
             command=self._toggle_play)
         self.btn_play.pack(side="left")
         ToolTip(self.btn_play, text="Play / Pause (Space)",
                 description="Plays the selection, or from the cursor to the end")
         self.btn_stop = ctk.CTkButton(
-            transport, text="■  Stop", width=86, height=30, corner_radius=6,
+            transport, text="Stop", image=_ui_icon("stop", 12, COLORS["text"]),
+            compound="left", width=86, height=30, corner_radius=6,
             fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
             command=self._stop)
         self.btn_stop.pack(side="left", padx=(6, 12))
@@ -227,16 +241,17 @@ class EditorWindow(ctk.CTkToplevel):
 
         row1 = ctk.CTkFrame(tools, fg_color="transparent")
         row1.pack(fill="x", padx=8, pady=(8, 2))
-        self.btn_undo = self._tool(row1, "↶  Undo", self._undo, "Undo (Ctrl+Z)")
-        self.btn_redo = self._tool(row1, "↷  Redo", self._redo, "Redo (Ctrl+Y)")
+        self.btn_undo = self._tool(row1, "Undo", self._undo, "Undo (Ctrl+Z)", icon="undo")
+        self.btn_redo = self._tool(row1, "Redo", self._redo, "Redo (Ctrl+Y)", icon="redo")
         self._gap(row1)
-        self._tool(row1, "✂  Cut", self._cut, "Cut the selection (Ctrl+X)")
-        self._tool(row1, "⧉  Copy", self._copy, "Copy the selection (Ctrl+C)")
-        self._tool(row1, "📋  Paste", self._paste, "Paste at the cursor (Ctrl+V)")
-        self._tool(row1, "✂  Trim", self._trim,
-                   "Keep only the selection, drop the rest")
-        self._tool(row1, "🗑  Delete", self._delete, "Delete the selection (Del)")
-        self._tool(row1, "🔇  Mute", self._mute, "Replace the selection with silence")
+        self._tool(row1, "Cut", self._cut, "Cut the selection (Ctrl+X)", icon="content_cut")
+        self._tool(row1, "Copy", self._copy, "Copy the selection (Ctrl+C)", icon="copy")
+        self._tool(row1, "Paste", self._paste, "Paste at the cursor (Ctrl+V)", icon="clipboard")
+        self._tool(row1, "Trim", self._trim,
+                   "Keep only the selection, drop the rest", icon="trim")
+        self._tool(row1, "Delete", self._delete, "Delete the selection (Del)", icon="delete")
+        self._tool(row1, "Mute", self._mute, "Replace the selection with silence",
+                   icon="volume_off")
 
         row2 = ctk.CTkFrame(tools, fg_color="transparent")
         row2.pack(fill="x", padx=8, pady=(2, 8))
@@ -307,8 +322,11 @@ class EditorWindow(ctk.CTkToplevel):
         self._bind_keys()
         self._update_buttons()
 
-    def _tool(self, parent, text: str, command, tip: str = ""):
-        btn = ctk.CTkButton(parent, text=text, width=92, height=28,
+    def _tool(self, parent, text: str, command, tip: str = "", icon: str = ""):
+        img = _ui_icon(icon, 14, COLORS["text"]) if icon else None
+        btn = ctk.CTkButton(parent, text=text, image=img,
+                            compound="left" if img is not None else "center",
+                            width=92, height=28,
                             corner_radius=6, fg_color=COLORS["bg_hover"],
                             hover_color=COLORS["border"],
                             text_color=COLORS["text"], font=ctk.CTkFont(size=11),
@@ -382,23 +400,34 @@ class EditorWindow(ctk.CTkToplevel):
         self._clamp_view()
 
         # Ruler
-        self._draw_ruler(w)
+        # Waveform: painted in C++ as ONE RGBA frame (one image item tagged
+        # "wave"); the per-column Tk lines remain the fallback.
         mid = h / 2.0
         amp = max(8.0, mid - 22)
-        # ONE native call per repaint: two numbers per pixel column. The
-        # envelope is min/max per bucket, so a dense track still reads as a
-        # solid shape instead of a hairline.
         peaks = self.session.peaks(self.view_start,
                                    self.view_start + self.view_frames, w)
-        for x in range(w):
-            lo = peaks[2 * x]
-            hi = peaks[2 * x + 1]
-            if lo == 0.0 and hi == 0.0:
-                continue
-            self.canvas.create_line(x, mid - hi * amp, x, mid - lo * amp,
-                                    fill=WAVE_COLOR, width=1, tags="wave")
-        self.canvas.create_line(0, mid, w, mid, fill=GRID)
+        drew_native = False
+        frame = ui_render.editor_wave(w, h, peaks, WAVE_COLOR, GRID,
+                                      WAVE_BG, mid, amp)
+        if frame is not None:
+            if self._wave_blitter is None:
+                self._wave_blitter = ui_render.Blitter(self.canvas,
+                                                       tags=("wave",))
+            if self._wave_blitter.show(frame, w, h):
+                drew_native = True
+                self._wave_items = [self._wave_blitter.item]
+        if not drew_native:
+            self._wave_items = []
+            for x in range(w):
+                lo = peaks[2 * x]
+                hi = peaks[2 * x + 1]
+                if lo == 0.0 and hi == 0.0:
+                    continue
+                self.canvas.create_line(x, mid - hi * amp, x, mid - lo * amp,
+                                        fill=WAVE_COLOR, width=1, tags="wave")
+            self.canvas.create_line(0, mid, w, mid, fill=GRID)
 
+        self._draw_ruler(w)
         self._draw_selection(w, h)
         self._draw_playhead(h)
         self._update_labels()
@@ -654,7 +683,11 @@ class EditorWindow(ctk.CTkToplevel):
             messagebox.showwarning("Monitor", "Nothing to play in that range.",
                                    parent=self)
             return
-        self.btn_play.configure(text="⏸  Pause")
+        img = _ui_icon("pause", 14, "#ffffff")
+        if img is not None:
+            self.btn_play.configure(image=img, text="Pause")
+        else:
+            self.btn_play.configure(text="Pause")
         self._tick()
 
     def _stop(self) -> None:
@@ -669,7 +702,11 @@ class EditorWindow(ctk.CTkToplevel):
         except Exception:
             pass
         if hasattr(self, "btn_play"):
-            self.btn_play.configure(text="▶  Play")
+            img = _ui_icon("play", 14, "#ffffff")
+            if img is not None:
+                self.btn_play.configure(image=img, text="Play")
+            else:
+                self.btn_play.configure(text="Play")
 
     def _tick(self) -> None:
         if not self.session.playing:

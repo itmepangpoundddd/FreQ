@@ -20,8 +20,11 @@ from PIL import ImageGrab
 
 ctk.set_appearance_mode("dark")
 
-from radio_manager import Song            # noqa: E402
+import studio_display as studio_mod       # noqa: E402
 from studio_display import StudioDisplay  # noqa: E402
+
+# Write the shot's station name here, not into the operator's real prefs.
+studio_mod.studio_prefs_path = lambda: Path("studio_prefs_shot.json")
 
 root = ctk.CTk()
 root.geometry("1x1+4000+3000")   # park the parent so it cannot overlap the shot
@@ -41,7 +44,9 @@ state = {
 }
 
 win = StudioDisplay(root, lambda: state)
-win.geometry("1180x680+120+120")
+win.set_station_name("SocieticsTV Radio")
+win.set_logo(str(HERE / "logo.png"))   # the app's own mark, fitted to the header
+win.geometry("1120x540+50+20")   # fits above the taskbar so the whole screen is in the shot
 win.transient(None)
 
 

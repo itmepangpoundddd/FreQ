@@ -113,7 +113,7 @@ def build(debug=False):
     # available when these have not been compiled on the build machine.
     import sysconfig
     ext_suffix = sysconfig.get_config_var("EXT_SUFFIX")
-    for stem in ("native_audio_meter", "native_audio_output", "native_audio_render", "native_audio_decode", "native_audio_capture", "native_audio_stream", "native_aircheck", "native_stream", "native_editor"):
+    for stem in ("native_audio_meter", "native_audio_output", "native_audio_render", "native_audio_decode", "native_audio_capture", "native_audio_stream", "native_aircheck", "native_stream", "native_editor", "native_uirender"):
         native = ROOT / f"{stem}{ext_suffix}"
         if native.exists():
             cmd.extend(["--add-binary", f"{native};."])
@@ -125,7 +125,8 @@ def build(debug=False):
     hidden = [
         "radio_manager", "audio", "cache", "features", "player", "icons",
         "streaming", "tooltips", "audio_meter", "audio_editor", "editor_window",
-        "audition", "studio_display",
+        "audition", "studio_display", "ui_render",
+        "aircheck", "autodj", "daily_report", "focus_mode",
         "customtkinter", "yt_dlp", "pygame", "PIL", "sounddevice",
         "flask", "mutagen",
     ]

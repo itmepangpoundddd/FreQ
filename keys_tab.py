@@ -4,37 +4,58 @@ import customtkinter as ctk
 
 from theme import COLORS  # single design-token source — never re-define locally
 
-# Default keybindings: {action_id: (label, default_key, icon)}
+
+def _ui_icon(name: str, size: int = 14, color: str = None):
+    """SVG-based icon (tinted CTkImage) or None when unavailable."""
+    try:
+        from icons import get_tk_image
+        return get_tk_image(name, size, color or COLORS["text"])
+    except Exception:
+        return None
+
+
+# Default keybindings: {action_id: (label, default_key, icon name)}
 DEFAULT_KEYS = {
-    "play_pause":  ("Play / Pause",    "Space",  "⏯️"),
-    "next_track":  ("Next Track",      "N",      "⏭️"),
-    "prev_track":  ("Previous Track",  "P",      "⏮️"),
-    "seek_fwd":    ("Seek Forward",    "Right",  "⏩"),
-    "seek_bwd":    ("Seek Backward",   "Left",   "⏪"),
-    "vol_up":      ("Volume Up",       "Up",     "🔊"),
-    "vol_down":    ("Volume Down",     "Down",   "🔉"),
-    "mute":        ("Mute / Unmute",   "M",      "🔇"),
-    "save":        ("Save Playlist",   "Ctrl+S", "💾"),
-    "open_file":   ("Open File",       "Ctrl+O", "📂"),
-    "paste":       ("Paste URL",       "Ctrl+V", "📋"),
-    "toggle_crossfade": ("Toggle Crossfade", "C", "🔄"),
-    "deselect":    ("Deselect (queue)",  "Ctrl+D", "🚫"),
+    "play_pause":  ("Play / Pause",    "Space",  "play"),
+    "next_track":  ("Next Track",      "N",      "next"),
+    "prev_track":  ("Previous Track",  "P",      "prev"),
+    "seek_fwd":    ("Seek Forward",    "Right",  "forward"),
+    "seek_bwd":    ("Seek Backward",   "Left",   "rewind"),
+    "vol_up":      ("Volume Up",       "Up",     "volume"),
+    "vol_down":    ("Volume Down",     "Down",   "volume_low"),
+    "mute":        ("Mute / Unmute",   "M",      "volume_off"),
+    "save":        ("Save Playlist",   "Ctrl+S", "save"),
+    "open_file":   ("Open File",       "Ctrl+O", "folder_open"),
+    "paste":       ("Paste URL",       "Ctrl+V", "clipboard"),
+    "toggle_crossfade": ("Toggle Crossfade", "C", "refresh"),
+    "deselect":    ("Deselect (queue)",  "Ctrl+D", "ban"),
+    # On-air actions interrupt what is playing: a Ctrl+key chord confirms them.
+    "anthem_confirm": ("National Anthem", "Ctrl+B", "flag"),
+    "jingle_confirm": ("Jingle", "Ctrl+L", "bell"),
+    "ad_confirm": ("Ad break", "Ctrl+K", "megaphone"),
 }
+
+# Actions that need a Ctrl+key chord — a plain key press is too easy to hit
+# by accident while the station is on air.
+CONFIRM_ACTIONS = {"anthem_confirm", "jingle_confirm", "ad_confirm"}
 
 
 class KeyBindRow(ctk.CTkFrame):
     """A single row in the key bindings table."""
 
     def __init__(self, parent, action_id: str, label: str, key: str, icon: str,
-                 on_change=None):
+                 on_change=None, require_ctrl: bool = False):
         super().__init__(parent, fg_color=COLORS["bg_card"], corner_radius=6, height=36)
         self.pack_propagate(False)
         self.action_id = action_id
         self._on_change = on_change
         self._listening = False
+        self._require_ctrl = bool(require_ctrl)
 
         # Icon
-        ctk.CTkLabel(self, text=icon, font=ctk.CTkFont(size=16),
+        img = _ui_icon(icon, 14, COLORS["text"])
+        ctk.CTkLabel(self, text="" if img is not None else icon, image=img,
+                     font=ctk.CTkFont(size=16),
                      width=28, text_color=COLORS["text"]).pack(side="left", padx=(10, 4))
 
         # Action name
@@ -60,7 +81,8 @@ class KeyBindRow(ctk.CTkFrame):
 
         # Reset button
         self.btn_reset = ctk.CTkButton(
-            self, text="↺", width=26, height=26,
+            self, text="", image=_ui_icon("refresh", 12, COLORS["text3"]),
+            width=26, height=26,
             font=ctk.CTkFont(size=12),
             fg_color="transparent", hover_color=COLORS["border"],
             text_color=COLORS["text3"],
@@ -115,6 +137,10 @@ class KeyBindRow(ctk.CTkFrame):
             self._cancel_listen()
             return
 
+        # Dangerous actions always keep a Ctrl chord — add it when the
+        # operator captured only the letter.
+        if self._require_ctrl and "Ctrl" not in parts:
+            parts.insert(0, "Ctrl")
         parts.append(display)
         key_str = "+".join(parts)
 
@@ -152,7 +178,8 @@ def build_keys_tab(tab, on_change=None) -> list:
     # Header
     hdr = ctk.CTkFrame(tab, fg_color="transparent")
     hdr.pack(fill="x", padx=12, pady=(12, 4))
-    ctk.CTkLabel(hdr, text="⌨️  Keyboard Shortcuts",
+    ctk.CTkLabel(hdr, text="Keyboard Shortcuts", image=_ui_icon("keyboard", 16, COLORS["text"]),
+                 compound="left",
                  font=ctk.CTkFont(size=16, weight="bold"),
                  text_color=COLORS["text"]).pack(side="left")
     # Accent line
@@ -162,38 +189,45 @@ def build_keys_tab(tab, on_change=None) -> list:
     # Tip
     ctk.CTkLabel(tab,
                  text="Click [Bind] then press a key combination to rebind.\n"
-                      "Ctrl+Key, Shift+Key, Alt+Key are supported. Click ↺ to reset.",
+                      "Ctrl+Key, Shift+Key, Alt+Key are supported. Click the reset icon to reset.\n"
+                      "On Air actions always use Ctrl+key — press it to confirm the action.",
                  font=ctk.CTkFont(size=10),
                  text_color=COLORS["text3"], justify="left").pack(
         anchor="w", padx=16, pady=(0, 8))
 
     # Section: Playback
-    _section_label(tab, "⏯️  Playback")
+    _section_label(tab, "Playback", icon="play")
     for aid in ("play_pause", "next_track", "prev_track"):
         row = _add_row(tab, aid, on_change)
         rows.append(row)
 
     # Section: Seek
-    _section_label(tab, "⏩  Seek")
+    _section_label(tab, "Seek", icon="forward")
     for aid in ("seek_fwd", "seek_bwd"):
         row = _add_row(tab, aid, on_change)
         rows.append(row)
 
     # Section: Volume
-    _section_label(tab, "🔊  Volume")
+    _section_label(tab, "Volume", icon="volume")
     for aid in ("vol_up", "vol_down", "mute"):
         row = _add_row(tab, aid, on_change)
         rows.append(row)
 
     # Section: Queue
-    _section_label(tab, "🎵  Queue")
+    _section_label(tab, "Queue", icon="music_note")
     for aid in ("deselect",):
         row = _add_row(tab, aid, on_change)
         rows.append(row)
 
     # Section: General
-    _section_label(tab, "📂  General")
+    _section_label(tab, "General", icon="folder_open")
     for aid in ("save", "open_file", "paste", "toggle_crossfade"):
+        row = _add_row(tab, aid, on_change)
+        rows.append(row)
+
+    # Section: On Air — dangerous, Ctrl+key confirms the action
+    _section_label(tab, "On Air — Ctrl+key confirms", icon="broadcast")
+    for aid in ("anthem_confirm", "jingle_confirm", "ad_confirm"):
         row = _add_row(tab, aid, on_change)
         rows.append(row)
 
@@ -205,7 +239,8 @@ def build_keys_tab(tab, on_change=None) -> list:
         for r in rows:
             r._reset()
 
-    ctk.CTkButton(btn_frame, text="↺ Reset All to Defaults", width=180, height=30,
+    ctk.CTkButton(btn_frame, text="Reset All to Defaults", image=_ui_icon("refresh", 12, COLORS["text3"]),
+                  compound="left", width=180, height=30,
                   font=ctk.CTkFont(size=11),
                   fg_color="transparent", border_width=1,
                   border_color=COLORS["border"], hover_color=COLORS["bg_card"],
@@ -215,10 +250,12 @@ def build_keys_tab(tab, on_change=None) -> list:
     return rows
 
 
-def _section_label(parent, text):
+def _section_label(parent, text, icon=""):
     f = ctk.CTkFrame(parent, fg_color="transparent")
     f.pack(fill="x", padx=12, pady=(10, 2))
-    ctk.CTkLabel(f, text=text, font=ctk.CTkFont(size=11, weight="bold"),
+    img = _ui_icon(icon, 12, COLORS["text2"]) if icon else None
+    ctk.CTkLabel(f, text=text, image=img, compound="left",
+                 font=ctk.CTkFont(size=11, weight="bold"),
                  text_color=COLORS["text2"]).pack(side="left")
     ctk.CTkFrame(f, fg_color=COLORS["border"], height=1).pack(
         side="left", fill="x", expand=True, padx=(8, 0), pady=4)
@@ -226,6 +263,7 @@ def _section_label(parent, text):
 
 def _add_row(tab, action_id, on_change):
     info = DEFAULT_KEYS[action_id]
-    row = KeyBindRow(tab, action_id, info[0], info[1], info[2], on_change=on_change)
+    row = KeyBindRow(tab, action_id, info[0], info[1], info[2], on_change=on_change,
+                     require_ctrl=action_id in CONFIRM_ACTIONS)
     row.pack(fill="x", padx=12, pady=2)
     return row

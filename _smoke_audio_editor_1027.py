@@ -441,8 +441,10 @@ def test_ui(path: str) -> None:
     win.update_idletasks()
     win.update()
 
-    check("window drew a waveform", len(win.canvas.find_withtag("wave")) > 100,
-          str(len(win.canvas.find_withtag("wave"))))
+    wave_items = win.canvas.find_withtag("wave")
+    drew_wave = len(wave_items) > 100 or (
+        len(wave_items) == 1 and win.canvas.type(wave_items[0]) == "image")
+    check("window drew a waveform", drew_wave, str(len(wave_items)))
     check("monitor dropdown is populated", len(win._devices) >= 1)
     check("fade curve box offers four shapes", len(win.curve_box.cget("values")) == 4)
     check("time readout is live", "/" in win.time_label.cget("text"))

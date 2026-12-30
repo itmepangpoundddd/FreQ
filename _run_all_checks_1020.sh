@@ -33,3 +33,10 @@ run browse_multi    python _smoke_browse_multi_1026.py
 run live_stream     python _smoke_stream_m3u8_1029.py
 run queue_flags     python _smoke_queue_flags_1029.py
 run studio_display  python _smoke_studio_1029.py
+run studio_web      python _smoke_studio_web_1121.py
+run autodj          python _smoke_autodj_1121.py
+run window_shell    python _smoke_window_shell_1121.py
+run autodj_ui       python _smoke_autodj_ui_1121.py
+run daily_report    python _smoke_daily_report_1121.py
+run uirender        python _smoke_uirender_1121.py
+run icons           python _smoke_icons_1121.py

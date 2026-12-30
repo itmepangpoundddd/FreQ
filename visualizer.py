@@ -17,6 +17,7 @@ import tkinter as tk
 from collections import deque
 
 from audio_meter import compute_spectrum, samples_to_stereo_pcm
+import ui_render
 
 
 class SpectrumAnalyzer:
@@ -88,6 +89,8 @@ class VisualizerWidget:
         self._running = False
         self._fps = 60
         self._frame_time = 1000 // self._fps
+        # C++ raster path: one image item per frame instead of 64 rectangles
+        self._blitter = None
 
     def _create_gradient(self, count: int) -> list[str]:
         """Create gradient colors for bars."""
@@ -153,9 +156,37 @@ class VisualizerWidget:
                 for i in range(self.bar_count):
                     self._bar_values[i] *= 0.85
 
+    def _step_peaks(self) -> None:
+        """Advance the peak-hold state of every bar (rise, hold, fall)."""
+        for i in range(self.bar_count):
+            value = min(1.0, self._bar_values[i])
+            if value > self._bar_peaks[i]:
+                self._bar_peaks[i] = value
+                self._peak_hold[i] = 30  # Hold for 30 frames
+            elif self._peak_hold[i] > 0:
+                self._peak_hold[i] -= 1
+            else:
+                self._bar_peaks[i] = max(0, self._bar_peaks[i] - 0.02)
+
+    def _draw_native(self) -> bool:
+        """C++ raster path: one RGBA frame blitted as one image item."""
+        frame = ui_render.spectrum(
+            self.width, self.height, self._bar_values, self._bar_peaks,
+            self._colors, self.theme.get("peak", "#ffffff"),
+            self.theme.get("bg", "#0a0e14"),
+        )
+        if frame is None:
+            return False
+        if self._blitter is None:
+            self._blitter = ui_render.Blitter(self.canvas)
+        return self._blitter.show(frame, self.width, self.height)
+
     def _draw(self):
         """Draw the spectrum bars."""
         self._decay_if_stale()
+        self._step_peaks()
+        if self._draw_native():
+            return
         self.canvas.delete("all")
 
         bar_width = max(1, (self.width - (self.bar_count + 1) * 2) // self.bar_count)
@@ -178,21 +209,12 @@ class VisualizerWidget:
                 )
 
             # Draw peak
-            if value > self._bar_peaks[i]:
-                self._bar_peaks[i] = value
-                self._peak_hold[i] = 30  # Hold for 30 frames
-            else:
-                if self._peak_hold[i] > 0:
-                    self._peak_hold[i] -= 1
-                else:
-                    self._bar_peaks[i] = max(0, self._bar_peaks[i] - 0.02)
-
             peak_height = int(self._bar_peaks[i] * max_bar_height)
             if peak_height > 0:
                 peak_y = self.height - peak_height - 10
                 self.canvas.create_rectangle(
                     x, peak_y - 2, x + bar_width, peak_y,
-                    fill=self.theme["peak"], outline=""
+                    fill=self.theme.get("peak", "#ffffff"), outline=""
                 )
 
     def start(self):

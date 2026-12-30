@@ -1,0 +1,41 @@
+SILENCE HEAL plan: skip (step 1) — dead air 10s
+SILENCE HEAL plan: restart (step 2) — dead air 20s
+SILENCE HEAL plan: alert (step 3) — dead air 30s
+SILENCE HEAL action: skip (step 1) — dead air 11s
+SILENCE HEAL action: restart (step 2) — dead air 45s
+SILENCE HEAL action: alert (step 3) — dead air 80s
+SILENCE HEAL action: alert (step 3) — dead air 500s
+SILENCE HEAL action: skip (step 1) — dead air 12s
+SILENCE HEAL action: restart (step 2) — dead air 12s
+SILENCE HEAL action: skip (step 1) — dead air 12s
+SILENCE HEAL action: skip (step 1) — dead air 12s
+PASS: default mode is off
+PASS: off ignores events
+PASS: off called nothing
+PASS: dry_run plans skip — action=skip calls=[]
+PASS: dry_run plans restart next
+PASS: dry_run plans alert third
+PASS: dry_run took zero real actions — {'skip': 0, 'restart': 0, 'alert': 0}
+PASS: active executes skip — action=skip calls=['skip']
+PASS: escalates to restart on the next event
+PASS: escalates to alert on the third event
+PASS: alert cooldown suppresses the repeat
+PASS: alert repeats after its cooldown (stays at alert)
+PASS: first event skips
+PASS: short audio blip does NOT reset ladder — got restart, want restart (still escalated)
+PASS: sustained audio resets ladder — {'mode': 'active', 'step': 0, 'actions_taken': {'skip': 1, 'restart': 1, 'alert': 0}, 'planned': {'skip': 0, 'restart': 0, 'alert': 0}, 'recovered': 1, 'last_action': {'action': 'restart', 'step': 2, 'dry_run': False, 'silent_for': 12, 'ts': '2026-12-30 08:18:57'}}
+PASS: storm-guard scenario: first event skips
+PASS: re-silence right after recovery is suppressed — got None
+PASS: skip available again after its cooldown — got skip
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+PASS: sentinel created off by default — False
+PASS: sentinel settings controls exist
+PASS: settings switch enables the sentinel
+PASS: settings persist carries silence_sentinel — {'enabled': True, 'silence_seconds': 12.0, 'threshold': 0.01}
+PASS: restore applies silence_sentinel settings — {'enabled': False, 'dry_run': True, 'threshold': 0.004, 'silence_seconds': 10.0, 'silence_events': 0, 'silent_for_now': None, 'last_event': None}
+PASS: back to off
+PASS: sentinel module contains no recovery actions — []
+PASS: heal ladder module stays independent of the GUI
+
+26/26 passed

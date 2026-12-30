@@ -1,0 +1,21 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+  ✅ refresh registers one row per rendered row — rows=[0, 1, 2, 3, 4]
+
+  🎵  Now playing: Smoke 2 — t
+     ⏱️  Duration: 00:06
+     📍  Position: 3/5
+  ✅ markers re-mark current row visuals — tags=['icon-pause']
+  ✅ markers do NOT rebuild rows — 1 rows, 1.9 ms
+
+  🎵  Now playing: Smoke 3 — t
+     ⏱️  Duration: 00:06
+     📍  Position: 4/5
+  ✅ _play_index does not rebuild rows — 9.3 ms (was 1.3 s per 50 rows before)
+  ✅ _play_index marks the new current row — current=3 tags=['icon-pause']
+  ✅ _play_index keeps the other rows untouched — 9.3 ms
+  🗑️  Removed: Smoke 0 — t
+  ✅ structural edit full-refreshes rows — rows=[0, 1, 2, 3]
+  ✅ filtered view clears registry — rows=[]
+
+summary: 8/8 passed

@@ -1,0 +1,34 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+PASS: main volume bar answers the wheel
+PASS: dual volume bar answers the wheel
+PASS: master volume bar answers the wheel
+PASS: channel music volume bar answers the wheel
+PASS: channel jingle volume bar answers the wheel
+PASS: channel ads volume bar answers the wheel
+PASS: channel anthem volume bar answers the wheel
+PASS: channel mic volume bar answers the wheel
+PASS: one notch up: 80 -> 85 — 85.0
+PASS: the % readout follows the wheel — 85%
+PASS: the playback engine follows the wheel — 0.85
+PASS: one notch down: 85 -> 80 — 80.0
+PASS: a double notch (-240) moves 10 % — 70.0
+PASS: a triple notch (+360) moves 15 % — 85.0
+PASS: a high-resolution delta (60) still moves one notch — 90.0
+PASS: the main bar clamps at 0 — 0.0
+PASS: the main bar clamps at 100 — 100.0
+PASS: the % readout never runs past the top — 100%
+PASS: clamping at 100 still reaches full player volume — 1.0
+PASS: the % readout never runs below zero — 0%
+PASS: the dual bar clamps at its own 200 % ceiling — 200.0
+PASS: the dual readout stops at 200 % — 200%
+PASS: the dual bar steps down from the ceiling — 195.0
+PASS: X11 Button-4 (wheel up) raises the volume — 55.0
+PASS: X11 Button-5 (wheel down) lowers the volume — 50.0
+PASS: a wheel notch on the Music fader moves that channel only — channel=95.0 master=80.0
+PASS: the channel's own dB readout follows its fader — -0.4 dB
+PASS: the notch is consumed at the bar (break keeps outer handlers out) — outer handlers ran 0x
+PASS: dragging the bar still works (CTk canvas bindings preserved) — kept ('<Button-1>', '<B1-Motion>')
+PASS: the wheel binding did not take the drag slot over
+
+30/30 passed

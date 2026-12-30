@@ -1,0 +1,30 @@
+PASS: the window wears the shared shell
+PASS: the header shows the title with its icon — 🧪  Shell test
+PASS: the header shows the one-line explanation — one skeleton for every window
+PASS: the header has a close button
+PASS: a window with no explanation still opens — no empty subtitle line
+PASS: the body is empty and unpadded for the window to fill
+PASS: no footer until a button is asked for
+PASS: the first button brings up the shared footer
+PASS: buttons sit in the footer, the last one on the right — 2
+PASS: the primary button wears the accent colour — #58a6ff
+PASS: the ghost button wears the quiet surface
+PASS: a left-side button joins the same row on the left
+PASS: a default button is recorded
+PASS: Enter is bound once a default button exists — if {"[1683598065024_press_default %# %b 
+PASS: Enter presses the default button — ['go']
+PASS: a window with no default button ignores Enter
+PASS: close() destroys the window
+PASS: the on-close hook runs exactly once — ['hook']
+PASS: closing twice is harmless — ['hook']
+PASS: Esc closes the window the same way
+PASS: a modal window takes the grab — .!freqwindow4
+PASS: closing gives the grab back — None
+PASS: gui.py opens its dialogs through the shell — 9 FreQWindow(...) calls
+PASS: no window builds its own bare Toplevel any more — []
+PASS: the mic picker is a shell window too
+PASS: the body is the only content host
+PASS: Esc is wired once, for every window
+PASS: one footer row, one edge
+
+28/28 checks passed

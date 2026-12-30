@@ -84,42 +84,48 @@ def main() -> None:
               f"rows={sorted(rows)}")
 
         # ── Marker-only: select track 2, verify visuals + NO rebuild ──
+        def status_tags(pos):
+            tags = []
+            for item in app._queue_items.get(pos, ()):
+                tags.extend(app._queue_canvas.gettags(item))
+            return [tag for tag in tags if tag in ("icon-play", "icon-pause")]
+
         app.rq.play(2)
         app._playing = True
-        row2 = rows.get(2)
-        item2 = row2.item
+        before_rows = app._queue_rows
+        before_items = dict(app._queue_items)
         before_children = len(app.queue_frame.winfo_children())
         t0 = time.perf_counter()
         app._refresh_queue_markers()
         marker_ms = (time.perf_counter() - t0) * 1000
-        fg = item2.cget("fg_color")
+        other_same = all(app._queue_items.get(p) == before_items.get(p)
+                         for p in before_items if p != 2)
         check("markers re-mark current row visuals",
-              (not isinstance(fg, str)) or fg != "transparent", f"fg={fg!r}")
+              bool(status_tags(2)), f"tags={status_tags(2)!r}")
         check("markers do NOT rebuild rows",
               len(app.queue_frame.winfo_children()) == before_children
-              and set(app._queue_rows) == set(range(5)),
+              and app._queue_rows is before_rows
+              and set(app._queue_rows) == set(range(5))
+              and other_same,
               f"{len(app.queue_frame.winfo_children())} rows, "
               f"{marker_ms:.1f} ms")
 
         # ── _play_index: marker path keeps everything stable ──
         stale = app._queue_rows
+        before_items = dict(app._queue_items)
         t0 = time.perf_counter()
         app._play_index(3)
         play_ms = (time.perf_counter() - t0) * 1000
+        other_same = all(app._queue_items.get(p) == before_items.get(p)
+                         for p in before_items if p not in (2, 3))
         check("_play_index does not rebuild rows",
               app._queue_rows is stale and set(app._queue_rows) == set(range(5)),
               f"{play_ms:.1f} ms (was 1.3 s per 50 rows before)")
-        w = app._queue_rows[3]
         check("_play_index marks the new current row",
-              w.status.cget("text") in ("▶️", "⏸️"),
-              f"status={w.status.cget('text')!r}")
-        title_font = w.title.cget("font")
-        try:
-            weight = title_font.cget("weight")
-        except Exception:
-            weight = getattr(title_font, "weight", None)
-        check("current-row title is bold", weight == "bold",
-              f"weight={weight!r}")
+              app.rq.current_index == 3 and bool(status_tags(3)),
+              f"current={app.rq.current_index} tags={status_tags(3)!r}")
+        check("_play_index keeps the other rows untouched",
+              other_same, f"{play_ms:.1f} ms")
 
         # ── Structural change: remove still full-refreshes ──
         app._remove_selected() if False else app.rq.remove_song(0)

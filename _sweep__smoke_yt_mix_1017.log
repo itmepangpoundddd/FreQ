@@ -1,0 +1,27 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+PASS: the reported link is recognised as a YouTube Mix
+PASS: a normal playlist link is NOT a Mix
+PASS: a plain watch link is NOT a Mix
+PASS: the Mix's video id is extracted — https://www.youtube.com/watch?v=s4ktJNKP3Kk
+PASS: a youtu.be short link yields its video id — https://www.youtube.com/watch?v=s4ktJNKP3Kk
+PASS: a bare playlist link has no video id
+  💾  Saved → radio_queue.freq
+  ✅  Added: Mix track — YT
+PASS: + Add Video on a Mix link adds one song — 1 added
+PASS: the picker never opens for a Mix link — 0 dialog(s)
+PASS: the video id is fetched, not the unviewable list — ['https://www.youtube.com/watch?v=s4ktJNKP3Kk']
+PASS: Add Video does not query the unviewable list at all — []
+PASS: no error dialog is shown — []
+PASS: the user is told it was a Mix — ['YouTube Mix — added the video itself']
+  ✅  Added: Mix track — YT
+PASS: + Add Playlist on a Mix link falls back to the video — added=1 fetched=['https://www.youtube.com/watch?v=s4ktJNKP3Kk']
+PASS: the fallback only happens after the list really came back empty — 1 count call(s)
+PASS: the fallback shows no error dialog — []
+PASS: the playlist entry is cleared after the fallback
+PASS: an unreadable playlist with no video id errors out — added=0 errors=['No videos found in playlist\n\nYouTube Mix / radio links (list=RD…) cannot be imported as a playlist — paste the video link instead.\n\nOtherwise the playlist may be empty, private or deleted; check that the link opens in a browser while logged out.']
+PASS: the error explains Mix/radio links — ['No videos found in playlist\n\nYouTube Mix / radio links (list=RD…) cannot be imported as a playlist — paste the video link instead.\n\nOtherwise the playlist
+PASS: a normal playlist opens the picker — 1 dialog(s)
+PASS: the picker receives the playlist size — {'total': 3, 'first_title': 'A'}
+PASS: cancelling the picker adds nothing — 0 added
+
+21/21 passed

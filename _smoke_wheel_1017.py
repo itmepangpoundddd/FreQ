@@ -52,6 +52,14 @@ try:
     app.update_idletasks()
     app.update()
 
+    # The volume sliders live in the Output popup of the player bar now;
+    # Tk only delivers wheel events to a mapped widget, so open the popup
+    # the same way the operator does before turning the wheel.
+    app._toggle_output_panel()
+    app.update()
+    check("Output popup opens from the player bar",
+          app.output_panel.winfo_manager() == "place")
+
     main = app.volume_slider
     dual = app.dual_vol_slider
     master = app.mixer_master_slider

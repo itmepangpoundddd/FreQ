@@ -1,0 +1,70 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+  🗑️  Removed: Song 2 — Test
+PASS: remove takes the row out — ['Song 1', 'Song 3']
+PASS: Ctrl+Z brings the removed row back — ['Song 1', 'Song 2', 'Song 3']
+PASS: it comes back as the SAME row (same id), not a copy — e8f83dd2
+PASS: redo removes it again — ['Song 1', 'Song 3']
+  🔀  Moved 'Song 1 — Test' from 0 → 1
+PASS: move down reorders — ['Song 2', 'Song 1', 'Song 3']
+PASS: undo puts the order back — ['Song 1', 'Song 2', 'Song 3']
+  🧹  Queue cleared
+PASS: clear empties the queue
+PASS: undo restores a cleared queue — ['Song 1', 'Song 2']
+PASS: undo with an empty history says so instead of raising — ['↩ Nothing to undo']
+PASS: Ctrl+Z inside a text field is left to the entry
+PASS: the flag is pinned on the row
+PASS: the operator is told the row will be stepped over — Skipping 'Song 2'— the rundown will step over it
+
+  🎵  Now playing: Song 1 — Test
+     ⏱️  Duration: 01:00
+     📍  Position: 1/3
+
+  🎵  Now playing: Song 3 — Test
+     ⏱️  Duration: 01:00
+     📍  Position: 3/3
+PASS: the rundown steps OVER a flagged song — playing → Song 3
+PASS: clearing the flag puts it back in rotation
+PASS: the flag itself is undoable — False
+PASS: a click in the flag zone is recognised
+PASS: a click in the title area is not the flag
+PASS: nothing is left flagged before the click test
+PASS: pressing the flag zone pins the flag — [('Song 1', False), ('Song 2', True), ('Song 3', False)]
+PASS: a right-click between two rows maps to a gap — 1
+PASS: a right-click on a card maps to no gap
+  📝  Note added at position 1: Studio break
+PASS: the note lands between the songs — ['Song 1', 'Studio break', 'Song 2', 'Song 3']
+PASS: it carries its colour and action — #3fb950 / stop
+PASS: the note does not count as a song in the header — 3 songs · 03:00
+PASS: the note paints as a rule, not a card — ['line', 'oval', 'oval', 'text', 'image', 'image', 'text']
+PASS: its text is on screen — ['Stop the rundown', 'Studio break']
+PASS: its action is on screen — ['Stop the rundown', 'Studio break']
+PASS: the note is not a playable row icon — note
+PASS: the rundown stops AT the note line — playing=False idx=1
+PASS: the operator sees why it stopped — Stopped at note — Studio break
+PASS: a note is never aired
+PASS: double-clicking a note refuses politely — ['A note line is not a song — play the row below it']
+PASS: nothing started from the note
+  📝  Note added at position 0: Intro starts here
+
+  🎵  Now playing: Song 1 — Test
+     ⏱️  Duration: 01:00
+     📍  Position: 2/5
+PASS: a do-nothing note is stepped over — playing → ['Intro starts here', 'Song 1', 'Studio break', 'Song 2', 'Song 3']
+PASS: a note can be edited in place — Edited break / none
+PASS: editing a note never inserts a second line — ['Edited break', 'Song 1', 'Studio break', 'Song 2', 'Song 3']
+  🗑️  Removed: Edited break
+PASS: a note can be deleted — ['Song 1', 'Studio break', 'Song 2', 'Song 3']
+  📝  Note added at position 2: Ad break
+  💾  Saved → flags_roundtrip.freq
+  📂  Loaded from flags_roundtrip.freq (4 songs in queue, 3 in library)
+PASS: the flagged song survives a save/load round trip — [('Song 1', False), ('Song 2', True), ('Ad break', False), ('Song 3', False)]
+PASS: the note survives it too — [('Song 1', 'local', 'none'), ('Song 2', 'local', 'none'), ('Ad break', 'note', 'stop'), ('Song 3', 'local', 'none')]
+PASS: the queue still counts only real songs — 4
+PASS: Preview on a note line explains there is nothing to hear — [('info', ('Preview', 'A note line has no audio to audition.'))]
+PASS: Edit on a note line explains it is text, not audio — [('info', ('Edit audio', 'A note line carries no audio — edit its text with a right-click instead.'))]
+PASS: the list still paints after notes and flags — 4 drawn / 4 view
+
+==============================================================
+  43/43 checks passed
+==============================================================

@@ -1,0 +1,17 @@
+PASS: the report belongs to today's day — 2026-12-30
+PASS: it counts every item — 6
+PASS: airtime is the sum of what played — 773.0
+PASS: per-kind counts are right — {'music': 4, 'jingle': 1, 'mic': 1}
+PASS: music and talk are separated — 4 music · 1 mic
+PASS: unique artists and titles are counted — 2 artists · 5 titles
+PASS: the most played artist leads — [{'artist': 'Nova', 'plays': 3, 'seconds': 550.0, 'aired': '9:10'}, {'artist': 'Kline', 'plays': 1, 'seconds': 120.0, 'aired': '2:00'}]
+PASS: a song played twice is listed as a repeat — [{'title': 'Track One', 'plays': 2}]
+PASS: a skipped song is counted as skipped — 1
+PASS: the CSV has a header and one row per item — 7 lines
+PASS: the CSV carries the titles — titles present
+PASS: a day with nothing in it reports zeros — 0
+PASS: an empty day still draws (no exception)
+PASS: a missing log reports zeros instead of raising
+PASS: a folder with no files reports zeros
+
+15/15 checks passed

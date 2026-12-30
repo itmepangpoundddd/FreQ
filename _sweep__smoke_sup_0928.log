@@ -1,0 +1,18 @@
+PASS: notify_tray never raises
+PASS: status file has state/restarts/mode/ts — {'state': 'watching', 'restarts': 2, 'child': 'FreQ.exe', 'mode': 'exe', 'ts': '2026-12-30 08:21:26'}
+PASS: status overwrite is atomic and clean
+PASS: dev mode: [python, target]
+PASS: frozen without FreQ.exe beside it -> refuses (empty cmd)
+PASS: hang child -> freeze detected -> status 'restarted (freeze)' — {'state': 'restarted (freeze)', 'restarts': 1, 'ts': '2026-12-30 08:21:30'}
+PASS: status counts the restart — {'state': 'restarted (freeze)', 'restarts': 1, 'ts': '2026-12-30 08:21:30'}
+PASS: supervisor still alive after restart
+PASS: gui: freeze watchdog class exists
+PASS: gui: watchdog reads the supervisor heartbeat path
+PASS: gui: watchdog reads the supervised flag
+PASS: gui: clean-stop heartbeat marker is written
+PASS: gui: close stops the watchdog for a clean exit
+PASS: installer.iss: main app exe defined
+PASS: installer.iss: supervisor module shipped as source
+PASS: installer.iss: shortcuts/run use the main exe
+
+16/16 passed

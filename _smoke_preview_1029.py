@@ -184,7 +184,9 @@ app._toggle_preview()
 started = wait_until(lambda: app._preview_session is not None, 20)
 check("pressing Preview opens a monitor session", started,
       str(app._preview_session))
-check("the button becomes Stop", "■" in btn_text(app.btn_queue_preview),
+check("the button becomes Stop",
+      btn_text(app.btn_queue_preview) != "Preview"
+      and getattr(app.btn_queue_preview, "_image", None) is not None,
       btn_text(app.btn_queue_preview))
 check("the operator is told what is being previewed",
       any("Previewing" in t for t in toasts), str(toasts))
@@ -243,8 +245,8 @@ if live:
           flowing and p_second - p_first > 0.8,
           f"{p_first:.2f} → {p_second:.2f} s")
     check("the button shows the audition clock",
-          "■" in btn_text(app.btn_queue_preview)
-          and ":" in btn_text(app.btn_queue_preview),
+          ":" in btn_text(app.btn_queue_preview)
+          and getattr(app.btn_queue_preview, "_image", None) is not None,
           btn_text(app.btn_queue_preview))
     check("the live audition did NOT put the row on air",
           not app.audio_player.is_playing

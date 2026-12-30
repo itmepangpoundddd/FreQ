@@ -13,9 +13,13 @@ fullscreen, `Ctrl+W` closes.
 
 from __future__ import annotations
 
+import json
 import math
+import os
+import shutil
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Callable, Optional
 
 import customtkinter as ctk
@@ -27,6 +31,230 @@ FONT_FAMILY_FALLBACK = "Segoe UI"
 CLOCK_FMT = "%H:%M:%S"
 DB_FLOOR = -60.0          # bottom of the meter scale
 DB_TOP = 0.0
+
+# The header carries the STATION's name, not a fixed mark: one building can
+# run several screens and each should say whose air it is. Kept in the
+# operator's own prefs file (never in the playlist), so it survives restarts
+# and does not travel with a .freq handed to someone else.
+DEFAULT_STATION = "FreQ"
+STATION_MAX = 28          # long enough for a callsign, short enough for the clock
+
+# A logo shares the header strip with the clock and the ON AIR lamp, so it is
+# fitted into a small box: a 4000 px photograph is never drawn at its own size
+# (that would push the clock off the screen or blow the window open). The
+# aspect ratio is kept — the picture is scaled, never cropped.
+HEADER_LOGO_MAX_W = 150
+HEADER_LOGO_MAX_H = 34
+
+
+def list_monitors() -> list[dict]:
+    """Every screen this PC reports, with its real pixel area.
+
+    Windows is asked directly (``EnumDisplayMonitors``), because Tk only
+    knows the primary screen: a second monitor's position is invisible to it.
+    Each entry is ``{"index", "name", "x", "y", "width", "height",
+    "primary"}``, with the main screen first. Returns ``[]`` when the list
+    cannot be read (not Windows, or a locked-down session), so the caller can
+    fall back to the one screen it can see.
+    """
+    found: list[dict] = []
+    if os.name != "nt":
+        return found
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _RECT(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+        class _MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", _RECT),
+                        ("rcWork", _RECT), ("dwFlags", wintypes.DWORD)]
+
+        user32 = ctypes.windll.user32
+        user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR,
+                                          ctypes.POINTER(_MONITORINFO)]
+        user32.GetMonitorInfoW.restype = wintypes.BOOL
+        callback_type = ctypes.WINFUNCTYPE(
+            wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+            ctypes.POINTER(_RECT), wintypes.LPARAM)
+
+        def _collect(handle, _hdc, _rect, _data):
+            info = _MONITORINFO()
+            info.cbSize = ctypes.sizeof(_MONITORINFO)
+            if not user32.GetMonitorInfoW(handle, ctypes.byref(info)):
+                return True
+            box = info.rcMonitor
+            found.append({
+                "index": len(found),
+                "name": f"Display {len(found) + 1}",
+                "x": int(box.left), "y": int(box.top),
+                "width": int(box.right - box.left),
+                "height": int(box.bottom - box.top),
+                "primary": bool(info.dwFlags & 1),
+            })
+            return True
+
+        user32.EnumDisplayMonitors(None, None, callback_type(_collect), 0)
+    except Exception:
+        return []
+    # The main screen first: "Display 1" should mean the usual one, not
+    # whichever screen Windows happens to list first.
+    found.sort(key=lambda screen: (not screen["primary"], screen["index"]))
+    for position, screen in enumerate(found):
+        screen["index"] = position
+    return found
+
+
+def monitor_label(screen: dict) -> str:
+    """The line an operator reads in the screen menu."""
+    name = str(screen.get("name") or "Display")
+    width = int(screen.get("width") or 0)
+    height = int(screen.get("height") or 0)
+    text = f"{name}  ·  {width}×{height}"
+    if screen.get("primary"):
+        text += "  (main)"
+    return text
+
+
+def studio_data_dir() -> Path:
+    """FreQ's own folder for this screen's files (prefs + its logo copy)."""
+    base = os.environ.get("APPDATA") or str(Path.home())
+    return Path(base) / "FreQ"
+
+
+def studio_prefs_path() -> Path:
+    return studio_data_dir() / "studio_prefs.json"
+
+
+LOGO_COPY_STEM = "studio_logo"
+
+
+def copy_logo_beside_prefs(path) -> str:
+    """Copy the chosen picture into FreQ's folder and return the copy's path.
+
+    The screen keeps a **copy it owns**, so moving, renaming or deleting the
+    original afterwards cannot take the logo away — the header would otherwise
+    lose it silently. The copy is written beside the prefs file, so wherever
+    the prefs live (the operator's ``%APPDATA%\\FreQ`` in real use) the logo lives
+    with them, and a later pick replaces it instead of piling up files.
+
+    Returns "" when the copy cannot be made; the caller then keeps using the
+    original for this session rather than refusing the pick.
+    """
+    try:
+        source = Path(str(path))
+        suffix = source.suffix.lower() or ".png"
+        folder = studio_prefs_path().parent
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"{LOGO_COPY_STEM}{suffix}"
+        if source.resolve() != target.resolve():
+            shutil.copyfile(source, target)
+        # One logo only: a pick with a different extension must not leave the
+        # previous copy behind for the next start-up to find.
+        for stale in folder.glob(f"{LOGO_COPY_STEM}.*"):
+            if stale.name != target.name:
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
+        return str(target)
+    except Exception:
+        return ""
+
+
+def resolve_logo_file(stored) -> str:
+    """The logo's real path, from what the prefs hold.
+
+    The prefs keep only a **file name** (``studio_logo.png``) and it is
+    resolved inside the folder the prefs themselves live in, so moving that
+    folder — another Windows profile, a changed ``%APPDATA%`` — does not hide
+    the logo. An older build stored an **absolute** path: a path that still
+    points inside our folder is taken by name, and one pointing at the
+    operator's own file is pulled in (copied) so the logo keeps working
+    instead of disappearing. Returns "" when there is nothing to show.
+    """
+    text = str(stored or "").strip()
+    if not text:
+        return ""
+    folder = studio_prefs_path().parent
+    candidate = Path(text)
+    if candidate.is_absolute() or len(candidate.parts) > 1:
+        if candidate.exists():
+            if candidate.parent == folder:
+                return str(candidate)
+            migrated = copy_logo_beside_prefs(candidate)
+            return migrated or str(candidate)
+        # The old absolute path is gone: the copy may still be ours by name.
+        by_name = folder / candidate.name
+        return str(by_name) if by_name.exists() else ""
+    path = folder / candidate.name
+    return str(path) if path.exists() else ""
+
+
+def remove_logo_copy(path) -> None:
+    """Delete our own copy of the logo — never a file the operator picked."""
+    try:
+        folder = studio_prefs_path().parent
+        candidate = Path(str(path or ""))
+        if not candidate.is_absolute() and len(candidate.parts) == 1:
+            candidate = folder / candidate.name
+        if (candidate.name.startswith(LOGO_COPY_STEM)
+                and candidate.parent == folder):
+            candidate.unlink()
+    except Exception:
+        pass
+
+
+def load_studio_prefs() -> dict:
+    try:
+        data = json.loads(studio_prefs_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_studio_prefs(data: dict) -> None:
+    try:
+        path = studio_prefs_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def clean_station_name(name, fallback: str = DEFAULT_STATION) -> str:
+    """One tidy line, trimmed and cut to what the header can show."""
+    text = " ".join(str(name or "").split())
+    return (text[:STATION_MAX].strip() or fallback)
+
+
+def load_station_logo(path, max_w: int = HEADER_LOGO_MAX_W,
+                      max_h: int = HEADER_LOGO_MAX_H):
+    """A header-sized ``CTkImage`` for ``path``, or ``None``.
+
+    ``None`` covers every reason a logo cannot be shown — no path, the file was
+    moved or deleted, it is not an image, Pillow is missing — so the caller can
+    fall back to the station's name without a special case. The picture is
+    scaled to fit the header box (never enlarged past it, never cropped), which
+    is what keeps a big file from taking over the header.
+    """
+    if not path:
+        return None
+    try:
+        from PIL import Image
+        with Image.open(str(path)) as raw:
+            image = raw.convert("RGBA")
+        width, height = image.size
+        if width < 1 or height < 1:
+            return None
+        scale = min(max_w / float(width), max_h / float(height))
+        size = (max(1, int(width * scale)), max(1, int(height * scale)))
+        image = image.resize(size, Image.LANCZOS)
+        return ctk.CTkImage(light_image=image, dark_image=image, size=size)
+    except Exception:
+        return None
 
 
 def _db(level: Optional[float]) -> float:
@@ -70,12 +298,23 @@ class StudioDisplay(ctk.CTkToplevel):
         self._after_id = None
         self._fullscreen = False
         self._geometry = "1180x680"
+        self._screen_index = -1      # -1: no screen picked yet
         self._last = {}
         self._peak_l = DB_FLOOR
         self._peak_r = DB_FLOOR
         self._peak_at = 0.0
         self._on_air = False
         self._blink = 0
+        _prefs = load_studio_prefs()
+        self._station = clean_station_name(_prefs.get("station"))
+        # The prefs hold the logo's FILE NAME, resolved beside the prefs file,
+        # so the folder may move. An older build's absolute path is adopted
+        # here (and rewritten as a name) instead of showing no logo at all.
+        _stored_logo = str(_prefs.get("logo") or "")
+        self._logo_path = resolve_logo_file(_stored_logo)
+        self._logo_image = None
+        if self._logo_path and _stored_logo != Path(self._logo_path).name:
+            self._save_pref("logo", Path(self._logo_path).name)
 
         self.title("FreQ Studio Display")
         self.geometry(self._geometry)
@@ -88,6 +327,7 @@ class StudioDisplay(ctk.CTkToplevel):
         self.bind("<Control-W>", lambda _e: self.close())
 
         self._build()
+        self._apply_start_monitor(_prefs.get("monitor"))
         self.after(80, self._tick)
 
     # ── Layout ────────────────────────────────────────────────────
@@ -98,8 +338,18 @@ class StudioDisplay(ctk.CTkToplevel):
         # Top bar: station mark, clock, ON AIR lamp.
         top = ctk.CTkFrame(root, fg_color="transparent")
         top.pack(fill="x")
-        ctk.CTkLabel(top, text="FreQ", font=ctk.CTkFont(size=22, weight="bold"),
-                     text_color=COLORS["accent"]).pack(side="left")
+        # The station's mark: the logo when one is set, and the name always —
+        # no logo is no problem, the header simply starts with the name.
+        # Double-click the name to change it; right-click either for the menu.
+        self.logo_label = ctk.CTkLabel(top, text="")
+        self.brand_label = ctk.CTkLabel(
+            top, text=self._station, font=ctk.CTkFont(size=22, weight="bold"),
+            text_color=COLORS["accent"])
+        self.brand_label.pack(side="left")
+        self._apply_logo(self._logo_path)
+        self.brand_label.bind("<Double-Button-1>", lambda _e: self.rename_station())
+        self.brand_label.bind("<Button-3>", lambda _e: self._header_menu(_e))
+        self.logo_label.bind("<Button-3>", lambda _e: self._header_menu(_e))
         self.station_label = ctk.CTkLabel(
             top, text="STUDIO DISPLAY", font=ctk.CTkFont(size=12),
             text_color=COLORS["text3"])
@@ -298,6 +548,208 @@ class StudioDisplay(ctk.CTkToplevel):
             pass
         suffix = f"  ·  {status}" if status else ""
         self.station_label.configure(text="STUDIO DISPLAY" + suffix[:48])
+
+    # ── Station name & logo ───────────────────────────────────────
+    def rename_station(self) -> None:
+        """Ask for the name this screen should show. Nothing airs changes."""
+        try:
+            from tkinter import simpledialog
+            name = simpledialog.askstring(
+                "Studio Display",
+                "Station name shown on this screen:",
+                initialvalue=self._station, parent=self)
+        except Exception:
+            return
+        if name is not None:
+            self.set_station_name(name)
+
+    def set_station_name(self, name) -> str:
+        """Apply a station name to the header and remember it."""
+        cleaned = clean_station_name(name)
+        self._station = cleaned
+        try:
+            self.brand_label.configure(text=cleaned)
+        except Exception:
+            pass
+        self._save_pref("station", cleaned)
+        return cleaned
+
+    def choose_logo(self) -> None:
+        """Pick a picture for the header. The name stays either way."""
+        try:
+            from tkinter import filedialog
+            path = filedialog.askopenfilename(
+                parent=self, title="Station logo",
+                filetypes=[("Images", "*.png *.jpg *.jpeg *.gif *.bmp *.webp"),
+                           ("All files", "*.*")])
+        except Exception:
+            return
+        if path:
+            self.set_logo(path)
+
+    def set_logo(self, path) -> bool:
+        """Show ``path`` in the header, sized to it, and remember it.
+
+        The picture is **copied into FreQ's own folder** first and the copy is
+        what gets remembered, so the logo does not depend on the file that was
+        picked still being where it was.
+
+        Returns False (and leaves the header as it was) when the file cannot
+        be read as an image, so a bad pick never blanks a working logo.
+        """
+        image = load_station_logo(path)
+        if image is None:
+            return False
+        self._logo_path = copy_logo_beside_prefs(path) or str(path)
+        self._logo_image = image
+        try:
+            self.logo_label.configure(image=image, text="")
+            self.logo_label.pack(side="left", padx=(0, 10),
+                                 before=self.brand_label)
+        except Exception:
+            return False
+        # Only the name goes in the file: the folder is resolved at load time.
+        self._save_pref("logo", Path(self._logo_path).name)
+        return True
+
+    def clear_logo(self) -> bool:
+        """Drop the logo — the header goes back to just the station name."""
+        remove_logo_copy(self._logo_path)
+        self._logo_path = ""
+        self._logo_image = None
+        try:
+            self.logo_label.pack_forget()
+            self.logo_label.configure(image=None, text="")
+        except Exception:
+            return False
+        self._save_pref("logo", "")
+        return True
+
+    def _apply_logo(self, path) -> None:
+        """Paint a stored logo at start-up; a stale path is simply ignored."""
+        image = load_station_logo(path)
+        if image is None:
+            try:
+                self.logo_label.pack_forget()
+            except Exception:
+                pass
+            return
+        self._logo_image = image
+        try:
+            self.logo_label.configure(image=image, text="")
+            self.logo_label.pack(side="left", padx=(0, 10),
+                                 before=self.brand_label)
+        except Exception:
+            pass
+
+    def _header_menu(self, _event=None) -> None:
+        """Right-click menu: name, logo and the screen all live here."""
+        try:
+            import tkinter as tk
+            menu = tk.Menu(self, tearoff=0)
+            menu.add_command(label="Station name\u2026", command=self.rename_station)
+            menu.add_command(label="Choose logo\u2026", command=self.choose_logo)
+            menu.add_command(label="Remove logo", command=self.clear_logo,
+                             state=("normal" if self._logo_path else "disabled"))
+            menu.add_separator()
+            screen_menu = tk.Menu(menu, tearoff=0)
+            current = tk.IntVar(master=self, value=self._screen_index)
+            for screen in self.monitors():
+                screen_menu.add_radiobutton(
+                    label=monitor_label(screen), value=screen["index"],
+                    variable=current,
+                    command=lambda index=screen["index"]: self.apply_monitor(index))
+            screen_menu.add_separator()
+            screen_menu.add_command(label="Leave fullscreen (Esc)",
+                                    command=self._leave_fullscreen)
+            menu.add_cascade(label="Display on\u2026", menu=screen_menu)
+            menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
+        except Exception:
+            pass
+
+    # ── Which screen ──────────────────────────────────────────────
+    def monitors(self) -> list[dict]:
+        """The screens to offer — always at least one."""
+        screens = list_monitors()
+        if screens:
+            return screens
+        try:
+            width = self.winfo_screenwidth()
+            height = self.winfo_screenheight()
+        except Exception:
+            width, height = 1180, 680
+        return [{"index": 0, "name": "Primary screen", "x": 0, "y": 0,
+                 "width": max(1, width), "height": max(1, height),
+                 "primary": True}]
+
+    def apply_monitor(self, index, fullscreen: bool = True) -> bool:
+        """Put this window on screen ``index`` and remember the choice.
+
+        The window is moved onto that screen **before** the fullscreen
+        request, because Windows makes a fullscreen window cover the screen
+        its window rectangle is on. A number that is not a screen returns
+        False and changes nothing — a monitor unplugged since the menu was
+        built cannot blank the readout.
+        """
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            return False
+        screens = self.monitors()
+        if not 0 <= index < len(screens):
+            return False
+        screen = screens[index]
+        width = max(320, int(screen.get("width") or 0))
+        height = max(240, int(screen.get("height") or 0))
+        try:
+            self.attributes("-fullscreen", False)
+        except Exception:
+            pass
+        self._fullscreen = False
+        self._geometry = f"{width}x{height}+{int(screen.get('x') or 0)}+{int(screen.get('y') or 0)}"
+        try:
+            self.geometry(self._geometry)
+            self.update_idletasks()
+        except Exception:
+            pass
+        self._screen_index = index
+        if fullscreen:
+            self._fullscreen = True
+            try:
+                self.attributes("-fullscreen", True)
+            except Exception:
+                self._fullscreen = False
+        self._save_pref("monitor", index)
+        return True
+
+    def _apply_start_monitor(self, stored) -> None:
+        """Open on the screen chosen last time — windowed, not forced.
+
+        The stored number is only a memory aid: no screen, or fewer screens
+        than last time, leaves the usual place alone.
+        """
+        try:
+            index = int(stored)
+        except (TypeError, ValueError):
+            return
+        screens = list_monitors()
+        if not 0 <= index < len(screens):
+            return
+        screen = screens[index]
+        self._screen_index = index
+        self._geometry = (f"{min(1180, int(screen['width']))}"
+                          f"x{min(680, int(screen['height']))}"
+                          f"+{int(screen['x'])}+{int(screen['y'])}")
+        try:
+            self.geometry(self._geometry)
+        except Exception:
+            pass
+
+    def _save_pref(self, key: str, value) -> None:
+        """Name, logo and screen share one small file, so none clobbers another."""
+        prefs = load_studio_prefs()
+        prefs[key] = value
+        save_studio_prefs(prefs)
 
     # ── Lifecycle ─────────────────────────────────────────────────
     def close(self) -> None:

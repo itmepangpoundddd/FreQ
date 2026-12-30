@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 ╔══════════════════════════════════════════════════════════════╗
-║            🎙️  FreQ — Native Desktop GUI                   ║
+║              FreQ — Native Desktop GUI                   ║
 ║     Desktop Radio Playlist Manager          ║
 ╚══════════════════════════════════════════════════════════════╝
 
@@ -55,6 +55,7 @@ import mic_recorder
 from mic_recorder import record_wav, SOUNDDEVICE_AVAILABLE
 from cache import cache as song_cache
 from icons import cached_icon, get_tk_image, ICON_PATHS
+from player_bar import PlayerBar
 from tooltips import ToolTip
 from streaming import streamer, StreamProtocol, StreamState, FFMPEG_AVAILABLE, WEBRTC_AVAILABLE, _native_mix
 from keys_tab import build_keys_tab, DEFAULT_KEYS as _DEFAULT_KEYS
@@ -69,11 +70,13 @@ from plugin_system import PluginManager, PluginContext
 _silence_sentinel_enabled = os.environ.get(
     "FREQ_SILENCE_SENTINEL", "").strip().lower() in ("1", "true", "yes", "on")
 from visualizer import VisualizerWidget
+import ui_render
 from scheduler import Scheduler, ScheduleAction, ScheduleEvent
 from asrun import (AsRunLog, END_REASON_LABELS, LEGAL_MIN_DAYS,
                    DEFAULT_KEEP_DAYS)
 from livelan import LiveLAN
 from titlebar import CustomTitleBar
+from window_shell import FreQWindow
 from update_checker import (
     check_for_updates_async, open_download_page, format_release_notes,
     UpdateInfo, CURRENT_VERSION, version_label, format_display_version
@@ -104,7 +107,7 @@ from theme import COLORS, FONT_SIZES, RADII  # noqa: E402
 class CollapsibleSection(ctk.CTkFrame):
     """A collapsible accordion section with header toggle."""
 
-    def __init__(self, parent, title: str, icon: str = "▶",
+    def __init__(self, parent, title: str, icon: str = "",
                  fg_color=COLORS["bg_card"], **kwargs):
         super().__init__(parent, fg_color=fg_color, corner_radius=8, **kwargs)
 
@@ -133,10 +136,10 @@ class CollapsibleSection(ctk.CTkFrame):
         self._expanded = not self._expanded
         if self._expanded:
             self.content.pack(fill="both", expand=True)
-            self._toggle_btn.configure(text=f"▼ {self._title}")
+            self._toggle_btn.configure(text=f"{self._title}")
         else:
             self.content.pack_forget()
-            self._toggle_btn.configure(text=f"▶ {self._title}")
+            self._toggle_btn.configure(text=f"{self._title}")
 
     def expand(self) -> None:
         if not self._expanded:
@@ -180,11 +183,20 @@ class PillTabBar(ctk.CTkFrame):
 
     def add_tab(self, label: str, icon: str = "") -> int:
         idx = len(self._tabs)
-        # Convert icon name to actual Unicode character
-        icon_char = icon if icon else ""
-        text = f"{icon_char} {label}" if icon_char else label
+        # `icon` is an SVG icon name (see icons.py). Draw it as a tinted
+        # image left of the label; when the icon is missing the label alone
+        # is still readable.
+        normal = active = None
+        if icon:
+            try:
+                from icons import get_tk_image
+                normal = get_tk_image(icon, 14, COLORS["text2"])
+                active = get_tk_image(icon, 14, "#ffffff")
+            except Exception:
+                normal = active = None
         btn = ctk.CTkButton(
-            self._scroll, text=text, height=34, corner_radius=17,
+            self._scroll, text=label, image=normal, compound="left",
+            height=34, corner_radius=17,
             font=ctk.CTkFont(size=11, weight="bold"),
             fg_color=COLORS["bg_hover"],
             hover_color=COLORS["border"],
@@ -192,7 +204,8 @@ class PillTabBar(ctk.CTkFrame):
             command=lambda i=idx: self._select(i),
         )
         btn.pack(side="left", padx=2, pady=6)
-        self._tabs.append({"btn": btn, "label": label, "icon": icon})
+        self._tabs.append({"btn": btn, "label": label, "icon": icon,
+                           "img": normal, "img_active": active})
         return idx
 
     def _select(self, idx: int) -> None:
@@ -200,17 +213,23 @@ class PillTabBar(ctk.CTkFrame):
             return
         # Deactivate old
         old = self._tabs[self._active_idx]
-        old["btn"].configure(
-            fg_color=COLORS["bg_hover"],
-            text_color=COLORS["text2"],
-        )
+        old_kw = {
+            "fg_color": COLORS["bg_hover"],
+            "text_color": COLORS["text2"],
+        }
+        if old.get("img") is not None:
+            old_kw["image"] = old["img"]
+        old["btn"].configure(**old_kw)
         # Activate new
         self._active_idx = idx
         new = self._tabs[idx]
-        new["btn"].configure(
-            fg_color=COLORS["accent"],
-            text_color="#ffffff",
-        )
+        new_kw = {
+            "fg_color": COLORS["accent"],
+            "text_color": "#ffffff",
+        }
+        if new.get("img_active") is not None:
+            new_kw["image"] = new["img_active"]
+        new["btn"].configure(**new_kw)
         if self._on_switch:
             self._on_switch(idx, new["label"])
 
@@ -303,6 +322,7 @@ class MixerChannelWidget(ctk.CTkFrame):
         self.meter.pack(fill="x")
         self._meter_h = 16
         self._meter_w = 200
+        self._blitter = None
 
         # Horizontal fader
         self._vol_var = ctk.DoubleVar(value=self._volume)
@@ -496,9 +516,21 @@ class MixerChannelWidget(ctk.CTkFrame):
 
     def _draw_meter(self) -> None:
         c = self.meter
-        c.delete("all")
         w = c.winfo_width() or 200
         h = c.winfo_height() or 28
+        if w >= 8 and h >= 4:
+            frame = ui_render.strip_meter(
+                w, h, self._rms_l, self._rms_r,
+                self._peak_l, self._peak_r, self._hold_l, self._hold_r,
+                (COLORS["green"], COLORS["orange"], COLORS["red"],
+                 COLORS["ramp_ok"], COLORS["ramp_warn"], COLORS["ramp_err"],
+                 COLORS["bg_hover"], "#ffffff", COLORS["bg"]))
+            if frame is not None:
+                if self._blitter is None:
+                    self._blitter = ui_render.Blitter(c)
+                if self._blitter.show(frame, w, h):
+                    return
+        c.delete("all")
         c.configure(width=w, height=h)
         seg_w = 3
         seg_gap = 1
@@ -596,8 +628,8 @@ QUEUE_TIME_W = 108       # width of the "HH:MM:SS–HH:MM:SS" column
 QUEUE_SIDE_W = QUEUE_DUR_INSET + QUEUE_DUR_W + QUEUE_TIME_W + 8
 
 # End-of-song mark: the card's right edge belongs to a narrow column that
-# says what happens when the song ends (＋ = normal, AD▶ = break then on,
-# ■ = stop, AD■ = break then stop). It is still ONE canvas item per row, and
+# says what happens when the song ends (＋ = normal, AD = break then on,
+#  = stop, AD = break then stop). It is still ONE canvas item per row, and
 # the click zone is resolved from the same geometry, so the virtualized list
 # stays as cheap as it was.
 QUEUE_MARK_W = 40        # width of the mark column (fits two icons)
@@ -672,6 +704,9 @@ class VumeterWidget(tk.Canvas):
                          highlightthickness=0, **kwargs)
         self._width = width
         self._height = height
+        self._bg = bg
+        self._blitter = None
+        self._label_size = None
         self._peak_l = 0.0  # 0.0 – 1.0
         self._peak_r = 0.0
         self._rms_l = 0.0
@@ -732,6 +767,7 @@ class VumeterWidget(tk.Canvas):
         self._rms_l = self._rms_r = 0.0
         self._hold_l = self._hold_r = 0.0
         self.delete("all")
+        self._label_size = None
 
     def _on_resize(self, event) -> None:
         self._width = event.width
@@ -748,12 +784,77 @@ class VumeterWidget(tk.Canvas):
         else:
             return COLORS["red"]   # red
 
+    def _draw_scale(self, w: int, tags=()) -> int:
+        """dB ticks + numbers under the L bar. Returns the bar area width.
+
+        The scale sits BELOW the bars so the canvas never clips it (it
+        used to be drawn at y=3 and was cut off by the top edge).
+        """
+        label_w = 14
+        gap = 8
+        seg_w = 5
+        seg_gap = 1
+        total_bar_w = (w - label_w * 2 - gap) // 2
+        n_segs = max(4, total_bar_w // (seg_w + seg_gap))
+        bar_area_w = n_segs * (seg_w + seg_gap)
+        y_bar = 12  # y_top (4) + 8, same as the C++ bar layout
+        bar_h = 20
+        tick_top = y_bar + bar_h + 2
+        tick_bot = tick_top + 4
+        db_marks = [(-48, 0.0), (-36, 0.25), (-24, 0.5), (-18, 0.625), (-12, 0.75), (-6, 0.875), (0, 1.0)]
+        for db_val, frac in db_marks:
+            x = label_w + frac * bar_area_w
+            self.create_rectangle(x - 1, tick_top, x + 1, tick_bot,
+                                  fill=COLORS["text3"], outline="", tags=tags)
+            self.create_text(x, tick_bot + 2, text=str(db_val),
+                             fill=COLORS["text3"], font=ctk.CTkFont(size=8),
+                             anchor="n", tags=tags)
+        return bar_area_w
+
+    def _draw_labels(self, w: int, h: int) -> None:
+        """The small dB scale and L/R labels — text stays on the Tk canvas."""
+        label_w = 14
+        gap = 8
+        y_bar = 12
+        bar_h = 20
+        self.delete("labels")
+        bar_area_w = self._draw_scale(w, tags="labels")
+        for label, x_start in (("L", 0), ("R", bar_area_w + label_w + gap)):
+            self.create_text(x_start, y_bar + bar_h // 2, text=label,
+                             fill=COLORS["text2"],
+                             font=ctk.CTkFont(size=10, weight="bold"),
+                             anchor="w", tags="labels")
+        self._label_size = (w, h)
+
+    def _draw_native(self, w: int, h: int) -> bool:
+        """C++ raster path: bar segments in one image, scale text on top."""
+        frame = ui_render.vu_meter(
+            w, h, self._rms_l, self._rms_r,
+            self._peak_l, self._peak_r, self._hold_l, self._hold_r,
+            (COLORS["green"], COLORS["orange"], COLORS["red"],
+             COLORS["wave_ok"], COLORS["wave_warn"], COLORS["wave_err"],
+             COLORS["bg_hover"], "#ffffff", self._bg))
+        if frame is None:
+            return False
+        if self._blitter is None:
+            self._blitter = ui_render.Blitter(self)
+        if not self._blitter.show(frame, w, h):
+            return False
+        if self._label_size != (w, h):
+            self._draw_labels(w, h)
+        return True
+
     def _draw(self) -> None:
-        self.delete("all")
         w = self._width
         h = self._height
         if w < 40 or h < 10:
+            self.delete("all")
+            self._label_size = None
             return
+        if self._draw_native(w, h):
+            return
+        self.delete("all")
+        self._label_size = None
 
         # Layout: [label L] [bars L] | [label R] [bars R]
         label_w = 14
@@ -766,12 +867,8 @@ class VumeterWidget(tk.Canvas):
         bar_area_w = n_segs * (seg_w + seg_gap)
         y_top = 4
 
-        # dB scale labels across top
-        db_marks = [(-48, 0.0), (-36, 0.25), (-24, 0.5), (-18, 0.625), (-12, 0.75), (-6, 0.875), (0, 1.0)]
-        for db_val, frac in db_marks:
-            x = label_w + frac * bar_area_w
-            self.create_text(x, y_top - 1, text=str(db_val),
-                             fill=COLORS["text3"], font=ctk.CTkFont(size=10), anchor="s")
+        # dB scale under the L bar (ticks + numbers, fully inside the canvas)
+        self._draw_scale(w)
 
         y_bar = y_top + 8
 
@@ -944,6 +1041,8 @@ class WaveformWidget(tk.Canvas):
                          highlightthickness=0, **kwargs)
         self._wave_color = wave_color
         self._played_color = played_color
+        self._bg = bg
+        self._blitter = None
         self._samples: list[float] = []  # normalized 0.0-1.0
         self._position: float = 0.0       # 0.0-1.0
         self._width = width
@@ -990,6 +1089,18 @@ class WaveformWidget(tk.Canvas):
         self._draw()
 
     def _draw(self) -> None:
+        w = self._width
+        h = self._height
+        if self._samples:
+            frame = ui_render.wave_bars(
+                w, h, self._samples, self._position,
+                self._bar_width, self._gap,
+                self._wave_color, self._played_color, self._bg)
+            if frame is not None:
+                if self._blitter is None:
+                    self._blitter = ui_render.Blitter(self)
+                if self._blitter.show(frame, w, h):
+                    return
         self.delete("all")
         if not self._samples:
             return
@@ -1126,14 +1237,14 @@ class TimePickerDialog(tk.Toplevel):
         hf.pack(fill="x", padx=20, pady=3)
         tk.Label(hf, text="Hour", bg=CARD, fg=MUTED, width=5,
                  font=("Segoe UI", 10)).pack(side="left", padx=6)
-        tk.Button(hf, text="◀", bg=CARD, fg=FG, bd=0, width=3,
+        tk.Button(hf, text="", bg=CARD, fg=FG, bd=0, width=3,
                   activebackground=ACCENT, activeforeground=FG,
                   font=("Segoe UI", 12, "bold"),
                   command=lambda: self._adjust("hour", -1)).pack(side="left", padx=2, pady=4)
         self.hour_label = tk.Label(hf, text="08", bg=CARD, fg=FG, width=3,
                                    font=("Segoe UI", 16, "bold"))
         self.hour_label.pack(side="left", padx=2)
-        tk.Button(hf, text="▶", bg=CARD, fg=FG, bd=0, width=3,
+        tk.Button(hf, text="", bg=CARD, fg=FG, bd=0, width=3,
                   activebackground=ACCENT, activeforeground=FG,
                   font=("Segoe UI", 12, "bold"),
                   command=lambda: self._adjust("hour", 1)).pack(side="left", padx=2, pady=4)
@@ -1143,14 +1254,14 @@ class TimePickerDialog(tk.Toplevel):
         mf.pack(fill="x", padx=20, pady=3)
         tk.Label(mf, text="Min", bg=CARD, fg=MUTED, width=5,
                  font=("Segoe UI", 10)).pack(side="left", padx=6)
-        tk.Button(mf, text="◀", bg=CARD, fg=FG, bd=0, width=3,
+        tk.Button(mf, text="", bg=CARD, fg=FG, bd=0, width=3,
                   activebackground=ACCENT, activeforeground=FG,
                   font=("Segoe UI", 12, "bold"),
                   command=lambda: self._adjust("min", -5)).pack(side="left", padx=2, pady=4)
         self.min_label = tk.Label(mf, text="00", bg=CARD, fg=FG, width=3,
                                    font=("Segoe UI", 16, "bold"))
         self.min_label.pack(side="left", padx=2)
-        tk.Button(mf, text="▶", bg=CARD, fg=FG, bd=0, width=3,
+        tk.Button(mf, text="", bg=CARD, fg=FG, bd=0, width=3,
                   activebackground=ACCENT, activeforeground=FG,
                   font=("Segoe UI", 12, "bold"),
                   command=lambda: self._adjust("min", 5)).pack(side="left", padx=2, pady=4)
@@ -1243,13 +1354,13 @@ class PlaylistRangeDialog(tk.Toplevel):
         WARN = COLORS["orange"]
 
         # Title
-        tk.Label(self, text="📋 Playlist Import", bg=BG, fg=FG,
+        tk.Label(self, text="Playlist Import", bg=BG, fg=FG,
                  font=("Segoe UI", 14, "bold")).pack(pady=(16, 4))
         tk.Label(self, text=f"{total} songs found", bg=BG, fg=ACCENT,
                  font=("Segoe UI", 11)).pack(pady=(0, 10))
 
         if total > 100:
-            tk.Label(self, text="⚠️ Large playlist — pick a range to avoid slow imports",
+            tk.Label(self, text="Large playlist — pick a range to avoid slow imports",
                      bg=BG, fg=WARN, font=("Segoe UI", 9),
                      wraplength=320).pack(pady=(0, 10))
 
@@ -1364,7 +1475,7 @@ class PlaylistRangeDialog(tk.Toplevel):
             self._warn_label.configure(text="")
             self._ok_btn.configure(text="  Add First Video  ")
         elif choice == "all" and self._total > 100:
-            self._warn_label.configure(text=f"⚠️ Importing all {self._total} songs may be slow")
+            self._warn_label.configure(text=f"Importing all {self._total} songs may be slow")
             self._ok_btn.configure(text=f"  Add All {self._total}  ")
         elif choice == "all":
             self._warn_label.configure(text="")
@@ -1427,59 +1538,37 @@ _TK_MODIFIERS = {
 }
 
 
-class MicPreviewDialog(ctk.CTkToplevel):
+class MicPreviewDialog(FreQWindow):
     """Pick which of a mic segment's microphones Preview should monitor.
 
     A mic queue item can carry up to four inputs (the same list it airs).
     Auditioning them one at a time is what an operator wants when checking
     levels or a dead cable, so the picker lists the item's own microphones
     and starts the monitor on the chosen one. ``choice`` is the picked dict,
-    or None when the dialog is cancelled.
+    or None when the dialog is cancelled. Built on the shared window shell,
+    so it wears the same header and footer as every other FreQ window.
     """
 
     def __init__(self, parent, choices: list, on_pick, title: str = ""):
-        super().__init__(parent)
+        super().__init__(
+            parent, "Preview microphone", icon="headphones",
+            subtitle=(title[:64] if title else
+                      "A monitor copy only — the air mix is untouched"),
+            size=(460, 176 + 34 * max(1, len(choices))))
         self.choice = None
         self._choices = list(choices)
         self._on_pick = on_pick
-        self.title("Preview microphone")
-        width = 460
-        height = 132 + 34 * max(1, len(self._choices))
-        self.geometry(f"{width}x{height}")
-        self.resizable(False, False)
-        self.configure(fg_color=COLORS["bg_card"])
-        self.transient(parent)
-        self.grab_set()
-        self.protocol("WM_DELETE_WINDOW", self._cancel)
-
-        ctk.CTkLabel(self, text="🎧 Monitor which microphone?",
-                     font=ctk.CTkFont(size=14, weight="bold"),
-                     text_color=COLORS["text"]).pack(anchor="w", padx=18,
-                                                      pady=(14, 2))
-        if title:
-            ctk.CTkLabel(self, text=title[:64], anchor="w",
-                         font=ctk.CTkFont(size=10),
-                         text_color=COLORS["text3"]).pack(anchor="w", padx=18)
         self._var = ctk.IntVar(value=0)
         for index, choice in enumerate(self._choices):
             ctk.CTkRadioButton(
-                self, text=choice.get("label", "microphone"),
+                self.body, text=choice.get("label", "microphone"),
                 variable=self._var, value=index, height=26,
                 text_color=COLORS["text"],
                 fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"],
-            ).pack(anchor="w", padx=22, pady=3)
-        row = ctk.CTkFrame(self, fg_color="transparent")
-        row.pack(side="bottom", fill="x", padx=16, pady=(8, 12))
-        ctk.CTkButton(row, text="Cancel", width=88, height=30, corner_radius=8,
-                      fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
-                      text_color=COLORS["text"], command=self._cancel
-                      ).pack(side="right", padx=(6, 0))
-        ctk.CTkButton(row, text="🎧 Monitor", width=112, height=30,
-                      corner_radius=8, fg_color=COLORS["accent"],
-                      hover_color=COLORS["accent_hover"],
-                      command=self._accept).pack(side="right")
-        self.bind("<Escape>", lambda _e: self._cancel())
-        self.bind("<Return>", lambda _e: self._accept())
+            ).pack(anchor="w", padx=18, pady=3)
+        self.add_button("Cancel", self._cancel, kind="ghost", width=88)
+        self.add_button("Monitor", self._accept, kind="primary",
+                        width=112, default=True, icon="headphones")
 
     def _accept(self) -> None:
         try:
@@ -1490,22 +1579,14 @@ class MicPreviewDialog(ctk.CTkToplevel):
             index = 0
         self.choice = self._choices[index]
         callback, self._on_pick = self._on_pick, None
-        try:
-            self.grab_release()
-            self.destroy()
-        except Exception:
-            pass
+        self.close()
         if callback is not None:
             callback(self.choice)
 
     def _cancel(self) -> None:
         self.choice = None
         self._on_pick = None
-        try:
-            self.grab_release()
-            self.destroy()
-        except Exception:
-            pass
+        self.close()
 
 
 def key_event_sequence(key: str):
@@ -1554,6 +1635,9 @@ class RadioApp(ctk.CTk):
 
         self._playing = False
         self._yt_loading = False
+        # Ctrl+key confirmation state for dangerous actions (anthem / jingle)
+        self._danger_armed = None
+        self._danger_armed_at = 0.0
         self.audio_mgr = AudioDeviceManager()
         self.audio_player = AudioPlayer()
         self.audio_player.init()
@@ -1829,7 +1913,7 @@ class RadioApp(ctk.CTk):
         menu.add_command(label="Select All", command=lambda: self._clipboard_action(widget, "select_all"))
         menu.add_command(label="Clear", command=lambda: widget.delete(0, "end"))
         menu.add_separator()
-        menu.add_command(label="➕ Paste & Add",
+        menu.add_command(label="Paste & Add",
                          command=lambda: self._paste_and_add(widget))
         widget.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
 
@@ -1871,6 +1955,51 @@ class RadioApp(ctk.CTk):
         if color is None:
             color = COLORS["text2"]
         return get_tk_image(name, size, color)
+
+    def _icon_photo(self, name: str, size: int = 14, color: str = None):
+        """Tk PhotoImage for canvas rows (cached per app)."""
+        try:
+            from PIL import ImageTk
+            from icons import get_pil_icon
+        except Exception:
+            return None
+        if color is None:
+            color = COLORS["text"]
+        key = (name, int(size), str(color))
+        cache = self.__dict__.setdefault("_ui_photos", {})
+        if key in cache:
+            return cache[key]
+        pil = get_pil_icon(name, size, color)
+        photo = None
+        if pil is not None:
+            try:
+                photo = ImageTk.PhotoImage(pil)
+            except Exception:
+                photo = None
+        cache[key] = photo
+        return photo
+
+    def _set_play_icon(self, playing: bool) -> None:
+        """Match the Play/Pause pill to the playback state."""
+        pb = getattr(self, "player_bar", None)
+        if pb is not None:
+            pb.set_playing(playing)
+            return
+        name = "pause" if playing else "play"
+        img = self._icon(name, 22, "#ffffff")
+        if img is not None:
+            self.btn_play.configure(image=img, text="")
+        else:
+            self.btn_play.configure(text=name.title())
+
+    def _set_mute_icon(self, name: str) -> None:
+        """Swap the mute button icon: volume / volume_off / mic."""
+        img = self._icon(name, 16, COLORS["text2"])
+        if img is not None:
+            self.btn_mute.configure(image=img, text="")
+        else:
+            self.btn_mute.configure(
+                text={"volume": "Vol", "volume_off": "Mute", "mic": "Mic"}.get(name, ""))
 
     def _icon_btn(self, name: str, parent, size: int = 20, **kwargs):
         """Create a button with an icon image, falling back to text."""
@@ -1980,21 +2109,15 @@ class RadioApp(ctk.CTk):
             messagebox.showerror("Microphone unavailable", "No microphone backend available.")
             return
 
-        dialog = ctk.CTkToplevel(self)
-        dialog.title("Add Mic Segment")
-        dialog.geometry("390x360")
-        dialog.minsize(340, 280)
-        dialog.resizable(True, True)
-        dialog.transient(self)
-        dialog.grab_set()
-
-        ctk.CTkLabel(dialog, text="Add microphone segment",
-                     font=ctk.CTkFont(size=14, weight="bold")).pack(pady=(12, 6))
-        # Fixed title on top, fixed Add button at the bottom, everything
-        # between scrolls — the button stays reachable at ANY window size
-        # (the quad-mic rows once pushed it off the 360x220 window).
-        dialog_btnbar = ctk.CTkFrame(dialog, fg_color="transparent")
-        dialog_btnbar.pack(side="bottom", fill="x", pady=(6, 14))
+        # The shared window skeleton: same header, same footer, same keys as
+        # every other FreQ window. The Add button lives in the footer, so it
+        # stays reachable at ANY window size (the quad-mic rows once pushed it
+        # off the 360x220 window).
+        window = FreQWindow(
+            self, "Add Mic Segment", icon="mic",
+            subtitle="A timed recording, up to four microphones",
+            size=(390, 470), min_size=(340, 330), resizable=(True, True))
+        dialog = window.body
         dialog_body = ctk.CTkScrollableFrame(dialog, fg_color="transparent")
         dialog_body.pack(fill="both", expand=True)
         duration_row = ctk.CTkFrame(dialog_body, fg_color="transparent")
@@ -2125,10 +2248,9 @@ class RadioApp(ctk.CTk):
                          + [_parse_gain(e) for e in extra_gain_entries],
             }
             self._refresh_queue()
-            dialog.destroy()
+            window.close()
 
-        ctk.CTkButton(dialog_btnbar, text="Add to Queue", command=add_item,
-                      fg_color=COLORS["green"], text_color="#000000").pack()
+        window.add_button("Add to Queue", add_item, kind="success", width=140)
 
     # ─────────────────────────────────────────
     # Build UI
@@ -2167,7 +2289,8 @@ class RadioApp(ctk.CTk):
         if self._logo_img:
             ctk.CTkLabel(bar, image=self._logo_img, text="").pack(side="left", padx=(12, 6), pady=4)
         else:
-            ctk.CTkLabel(bar, text="🎙️", font=ctk.CTkFont(size=20)).pack(side="left", padx=(12, 6))
+            ctk.CTkLabel(bar, image=self._icon("mic", 20, COLORS["accent"]),
+                         text="").pack(side="left", padx=(12, 6))
 
         # App name
         ctk.CTkLabel(
@@ -2186,33 +2309,38 @@ class RadioApp(ctk.CTk):
         file_ops = ctk.CTkFrame(bar, fg_color="transparent")
         file_ops.pack(side="left", padx=(0, 10), pady=6)
 
-        ctk.CTkButton(file_ops, text="🆕 New", width=68, height=30,
+        ctk.CTkButton(file_ops, text="New", image=self._icon("file_new", 14, COLORS["text2"]),
+                       compound="left", width=84, height=30,
                        fg_color="transparent", border_width=1,
                        border_color=COLORS["border"], hover_color=COLORS["bg_hover"],
                        text_color=COLORS["text2"], corner_radius=8,
                        command=self._new_playlist).pack(side="left", padx=3)
         ToolTip(file_ops.winfo_children()[-1], text="New Playlist",
                 description="Start an empty .freq playlist (library and history are kept)")
-        ctk.CTkButton(file_ops, text="📂 Open", width=80, height=30,
+        ctk.CTkButton(file_ops, text="Open", image=self._icon("folder_open", 14, COLORS["text2"]),
+                       compound="left", width=92, height=30,
                        fg_color="transparent", border_width=1,
                        border_color=COLORS["border"], hover_color=COLORS["bg_hover"],
                        text_color=COLORS["text2"], corner_radius=8,
                        command=self._open_file).pack(side="left", padx=3)
         ToolTip(file_ops.winfo_children()[-1], text="Open File", description="Load a .freq playlist file")
-        ctk.CTkButton(file_ops, text="📥 Import", width=84, height=30,
+        ctk.CTkButton(file_ops, text="Import", image=self._icon("import", 14, COLORS["text2"]),
+                       compound="left", width=98, height=30,
                        fg_color="transparent", border_width=1,
                        border_color=COLORS["border"], hover_color=COLORS["bg_hover"],
                        text_color=COLORS["text2"], corner_radius=8,
                        command=self._import_playlist).pack(side="left", padx=3)
         ToolTip(file_ops.winfo_children()[-1], text="Import Playlist",
                 description="Add the songs of another .freq file to this queue (duplicates skipped)")
-        ctk.CTkButton(file_ops, text="💾 Save", width=80, height=30,
+        ctk.CTkButton(file_ops, text="Save", image=self._icon("save", 14, COLORS["text2"]),
+                       compound="left", width=92, height=30,
                        fg_color="transparent", border_width=1,
                        border_color=COLORS["border"], hover_color=COLORS["bg_hover"],
                        text_color=COLORS["text2"], corner_radius=8,
                        command=self._save).pack(side="left", padx=3)
         ToolTip(file_ops.winfo_children()[-1], text="Save", description="Save current queue to file")
-        ctk.CTkButton(file_ops, text="💾 Save As", width=90, height=30,
+        ctk.CTkButton(file_ops, text="Save As", image=self._icon("save", 14, COLORS["text2"]),
+                       compound="left", width=104, height=30,
                        fg_color="transparent", border_width=1,
                        border_color=COLORS["border"], hover_color=COLORS["bg_hover"],
                        text_color=COLORS["text2"], corner_radius=8,
@@ -2240,66 +2368,40 @@ class RadioApp(ctk.CTk):
                        command=self._show_cache_menu).pack(side="left", padx=3)
         ToolTip(right.winfo_children()[-1], text="Cache Manager", description="View and clear downloaded song cache")
 
-        self.btn_theme =        ctk.CTkButton(right, text="\U0001f319", width=36, height=30,
-                       fg_color="transparent", hover_color=COLORS["bg_hover"], corner_radius=8,
-                       font=ctk.CTkFont(size=14), command=self._toggle_theme)
-        self.btn_theme.pack(side="left", padx=2)
-
-        # New features buttons
-        self.btn_visualizer = ctk.CTkButton(right, text="📊", width=36, height=30,
-                       fg_color="transparent", hover_color=COLORS["bg_hover"], corner_radius=8,
-                       font=ctk.CTkFont(size=16),
-                       command=self._toggle_visualizer)
-        self.btn_visualizer.pack(side="left", padx=2)
-        ToolTip(self.btn_visualizer, text="Audio Visualizer", description="Toggle spectrum analyzer")
-
-        self.btn_scheduler = ctk.CTkButton(right, text="⏰", width=36, height=30,
-                       fg_color="transparent", hover_color=COLORS["bg_hover"], corner_radius=8,
-                       font=ctk.CTkFont(size=16),
-                       command=self._show_scheduler_dialog)
-        self.btn_scheduler.pack(side="left", padx=2)
-        ToolTip(self.btn_scheduler, text="Scheduler", description="Schedule playback events")
-
-        self.btn_remote = ctk.CTkButton(right, text="📱", width=36, height=30,
-                       fg_color="transparent", hover_color=COLORS["bg_hover"], corner_radius=8,
-                       font=ctk.CTkFont(size=16),
-                       command=self._toggle_remote_control)
-        self.btn_remote.pack(side="left", padx=2)
-        ToolTip(self.btn_remote, text="LiveLAN Remote", description="Start web remote for mobile")
-
-        self.btn_anthem = ctk.CTkButton(right, text="🇹🇭", width=36, height=30,
-                       fg_color="transparent", hover_color=COLORS["bg_hover"], corner_radius=8,
-                       font=ctk.CTkFont(size=16),
-                       command=self._play_anthem_manual)
-        self.btn_anthem.pack(side="left", padx=2)
-        ToolTip(self.btn_anthem, text="National Anthem (Manual)", description="Play the national anthem now — for when the 08:00/18:00 schedule missed")
-
-        self.btn_jingle = ctk.CTkButton(right, text="🔔", width=36, height=30,
-                       fg_color="transparent", hover_color=COLORS["bg_hover"], corner_radius=8,
-                       font=ctk.CTkFont(size=16),
-                       command=self._play_jingle_manual)
-        self.btn_jingle.pack(side="left", padx=2)
-        ToolTip(self.btn_jingle, text="Jingle (Manual)", description="Play the jingle now — pauses music, then resumes the current song")
+        # Tools: theme / visualizer / scheduler / remote / anthem / jingle
+        # live in ONE toggle button with a dropdown menu instead of six
+        # separate icons on the toolbar.
+        self.btn_tools = ctk.CTkButton(
+            right, text="", image=self._icon("settings", 16, COLORS["text2"]),
+            width=36, height=30, fg_color="transparent",
+            hover_color=COLORS["bg_hover"], corner_radius=8,
+            font=ctk.CTkFont(size=14), command=self._show_tools_menu)
+        self.btn_tools.pack(side="left", padx=2)
+        ToolTip(self.btn_tools, text="Tools",
+                description="Theme, visualizer, scheduler, remote, anthem, jingle")
 
         # Separator
         ctk.CTkFrame(right, width=1, height=28, fg_color=COLORS["border"]).pack(side="left", padx=6)
 
         # View toggles
-        self.btn_toggle_queue = ctk.CTkButton(right, text="📋", width=32, height=32,
+        self.btn_toggle_queue = ctk.CTkButton(right, text="", image=self._icon("list", 16, "#ffffff"),
+                       width=32, height=32,
                        fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"], corner_radius=8,
                        font=ctk.CTkFont(size=14),
                        command=self._toggle_queue_visibility)
         self.btn_toggle_queue.pack(side="left", padx=2)
         ToolTip(self.btn_toggle_queue, text="Toggle Queue Panel", description="Show/Hide the queue list")
 
-        self.btn_toggle_sidebar = ctk.CTkButton(right, text="📑", width=32, height=32,
+        self.btn_toggle_sidebar = ctk.CTkButton(right, text="", image=self._icon("sidebar", 16, "#ffffff"),
+                       width=32, height=32,
                        fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"], corner_radius=8,
                        font=ctk.CTkFont(size=14),
                        command=self._toggle_sidebar_visibility)
         self.btn_toggle_sidebar.pack(side="left", padx=2)
         ToolTip(self.btn_toggle_sidebar, text="Toggle Sidebar", description="Show/Hide the sidebar tabs")
 
-        self.btn_toggle_np = ctk.CTkButton(right, text="🎵", width=32, height=32,
+        self.btn_toggle_np = ctk.CTkButton(right, text="", image=self._icon("music_note", 16, "#ffffff"),
+                       width=32, height=32,
                        fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"], corner_radius=8,
                        font=ctk.CTkFont(size=14),
                        command=self._toggle_np_visibility)
@@ -2308,7 +2410,8 @@ class RadioApp(ctk.CTk):
 
         # Studio Display: the control-room screen (now playing, next up, VU,
         # ON AIR, clock) for a second monitor.
-        self.btn_studio = ctk.CTkButton(right, text="\U0001f4fa", width=32, height=32,
+        self.btn_studio = ctk.CTkButton(right, text="", image=self._icon("monitor", 16, COLORS["text2"]),
+                       width=32, height=32,
                        fg_color="transparent", hover_color=COLORS["bg_hover"],
                        border_width=1, border_color=COLORS["border"],
                        corner_radius=8, font=ctk.CTkFont(size=14),
@@ -2326,8 +2429,9 @@ class RadioApp(ctk.CTk):
         # Header
         hdr = ctk.CTkFrame(panel, fg_color="transparent")
         hdr.pack(fill="x", padx=12, pady=(12, 4))
-        ctk.CTkLabel(hdr, text="📋  Queue", font=ctk.CTkFont(size=14, weight="bold"),
-                      text_color=COLORS["text"]).pack(side="left")
+        ctk.CTkLabel(hdr, text="Queue", image=self._icon("list", 16, COLORS["text"]),
+                     compound="left", font=ctk.CTkFont(size=14, weight="bold"),
+                     text_color=COLORS["text"]).pack(side="left")
         # Accent line under header
         ctk.CTkFrame(panel, height=2, fg_color=COLORS["accent"]).pack(fill="x", padx=12, pady=(0, 4))
         self.queue_stats_label = ctk.CTkLabel(hdr, text="", font=ctk.CTkFont(size=11),
@@ -2343,8 +2447,20 @@ class RadioApp(ctk.CTk):
         # Jump-to-now-playing, beside the stats: the mouse way to do what
         # Ctrl+J does (and the only one that works when the list is scrolled
         # away from the song that is actually on air).
+        # Auto-DJ: fill the next slots by rule (Release 2026.1121.1).
+        self.btn_autodj = ctk.CTkButton(
+            hdr, text="Fill", image=self._icon("autodj", 14, COLORS["text"]),
+            compound="left", width=76, height=26, corner_radius=8,
+            fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
+            text_color=COLORS["text"], font=ctk.CTkFont(size=11),
+            command=self._fill_queue_with_autodj)
+        self.btn_autodj.pack(side="right", padx=(0, 6))
+        ToolTip(self.btn_autodj, text="Auto-DJ fill",
+                description="Add 10 songs by rule — artist gap, no recent repeats, never a note or mic row")
+
         self.btn_queue_now = ctk.CTkButton(
-            hdr, text="🎯 Now", width=74, height=26, corner_radius=8,
+            hdr, text="Now", image=self._icon("target", 14, COLORS["text"]),
+            compound="left", width=78, height=26, corner_radius=8,
             fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
             text_color=COLORS["text"], font=ctk.CTkFont(size=11),
             command=self._queue_jump_to_playing)
@@ -2355,9 +2471,9 @@ class RadioApp(ctk.CTk):
         # Search bar
         search_frame = ctk.CTkFrame(panel, fg_color="transparent")
         search_frame.pack(fill="x", padx=12, pady=(0, 4))
-        self.queue_search_frame = search_frame     # the ⏭ line packs above it
+        self.queue_search_frame = search_frame     # the  line packs above it
         self.queue_search_entry = ctk.CTkEntry(
-            search_frame, placeholder_text="\U0001f50d Search songs...",
+            search_frame, placeholder_text="Search songs...",
             fg_color=COLORS["bg_input"], border_color=COLORS["border"], height=30, corner_radius=8,
         )
         self.queue_search_entry.pack(side="left", fill="x", expand=True, padx=(0, 4))
@@ -2464,7 +2580,8 @@ class RadioApp(ctk.CTk):
         # the on-air route is never touched, so an audition during a live
         # broadcast cannot leak into it.
         self.btn_queue_preview = ctk.CTkButton(
-            btn_bar, text="  ▶ Preview", width=104, height=32, corner_radius=8,
+            btn_bar, text="Preview", image=self._icon("play", 14, COLORS["text"]),
+            compound="left", width=104, height=32, corner_radius=8,
             fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
             text_color=COLORS["text"], anchor="w",
             command=self._toggle_preview)
@@ -2528,9 +2645,9 @@ class RadioApp(ctk.CTk):
         self._tab_icons: list[str] = []
         self._tab_idx = {}
         for section, tabs in (
-            ("MUSIC", [("Add", "➕"), ("Library", "📚"), ("Preset", "📂"), ("History", "📜")]),
-            ("ON AIR", [("Stream", "📡"), ("Mixer", "🎚️"), ("As-run", "🧾")]),
-            ("SYSTEM", [("Keys", "⌨️"), ("Settings", "⚙️"), ("Log", "📋")]),
+            ("MUSIC", [("Add", "plus"), ("Library", "book"), ("Preset", "folder"), ("History", "history")]),
+            ("ON AIR", [("Stream", "broadcast"), ("Mixer", "tune"), ("As-run", "receipt")]),
+            ("SYSTEM", [("Keys", "keyboard"), ("Settings", "settings"), ("Log", "list")]),
         ):
             self._pill_tabs.add_section(section)
             for name, icon in tabs:
@@ -2639,7 +2756,8 @@ class RadioApp(ctk.CTk):
 
         # YouTube Section
         ctk.CTkFrame(tab, height=2, fg_color=COLORS["accent"]).pack(fill="x", padx=8, pady=(8, 4))
-        ctk.CTkLabel(tab, text="🔗 Add from YouTube",
+        ctk.CTkLabel(tab, text="Add from YouTube", image=self._icon("link", 14, COLORS["text2"]),
+                      compound="left",
                       font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["text2"]).pack(anchor="w", padx=8, pady=(12, 4))
 
@@ -2655,14 +2773,16 @@ class RadioApp(ctk.CTk):
         self._add_paste_menu(self.yt_url_entry)
 
         ctk.CTkButton(
-            yt_row, text="📋", width=32, height=32,
+            yt_row, text="", image=self._icon("clipboard", 16, COLORS["text"]),
+            width=32, height=32,
             fg_color=COLORS["bg_card"], hover_color=COLORS["accent"],
             command=lambda: self._paste_to_entry(self.yt_url_entry),
             font=ctk.CTkFont(size=16),
         ).pack(side="right")
 
         self.btn_yt_add = ctk.CTkButton(
-            tab, text="➕ Add Video", height=32,
+            tab, text="Add Video", image=self._icon("plus", 14, "#ffffff"),
+            compound="left", height=32,
             fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"],
             command=self._add_youtube,
         )
@@ -2679,14 +2799,16 @@ class RadioApp(ctk.CTk):
         self._add_paste_menu(self.yt_playlist_entry)
 
         ctk.CTkButton(
-            pl_row, text="📋", width=32, height=32,
+            pl_row, text="", image=self._icon("clipboard", 16, COLORS["text"]),
+            width=32, height=32,
             fg_color=COLORS["bg_card"], hover_color=COLORS["accent"],
             command=lambda: self._paste_to_entry(self.yt_playlist_entry),
             font=ctk.CTkFont(size=16),
         ).pack(side="right")
 
         self.btn_yt_playlist = ctk.CTkButton(
-            tab, text="📋 Add Playlist", height=32,
+            tab, text="Add Playlist", image=self._icon("list", 14, "#ffffff"),
+            compound="left", height=32,
             fg_color=COLORS["accent"], text_color="#ffffff",
             hover_color=COLORS["accent_hover"],
             command=self._add_youtube_playlist,
@@ -2700,12 +2822,16 @@ class RadioApp(ctk.CTk):
         rand_row = ctk.CTkFrame(tab, fg_color=COLORS["bg_hover"], corner_radius=8)
         rand_row.pack(fill="x", padx=8, pady=(0, 6))
         self._random_insert_var = ctk.BooleanVar(value=False)
+        sw_row = ctk.CTkFrame(rand_row, fg_color="transparent")
+        sw_row.pack(anchor="w", padx=8, pady=(7, 0))
+        ctk.CTkLabel(sw_row, text="", image=self._icon("dice", 14, COLORS["text2"])
+                     ).pack(side="left", padx=(0, 4))
         self.random_insert_switch = ctk.CTkSwitch(
-            rand_row, text="\U0001f3b2 Random positions in the queue",
+            sw_row, text="Random positions in the queue",
             variable=self._random_insert_var, onvalue=True, offvalue=False,
             font=ctk.CTkFont(size=11),
             command=self._on_random_insert_toggle)
-        self.random_insert_switch.pack(anchor="w", padx=8, pady=(7, 0))
+        self.random_insert_switch.pack(side="left")
         ctk.CTkLabel(rand_row, text="New songs scatter into the queue ahead",
                      font=ctk.CTkFont(size=9), text_color=COLORS["text3"],
                      justify="left", anchor="w").pack(anchor="w", padx=8,
@@ -2716,7 +2842,8 @@ class RadioApp(ctk.CTk):
 
         # Local File Section
         ctk.CTkFrame(tab, height=2, fg_color=COLORS["accent"]).pack(fill="x", padx=8, pady=(8, 4))
-        ctk.CTkLabel(tab, text="📁 Add Local Audio File",
+        ctk.CTkLabel(tab, text="Add Local Audio File", image=self._icon("folder", 14, COLORS["text2"]),
+                      compound="left",
                       font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["text2"]).pack(anchor="w", padx=8, pady=(8, 4))
 
@@ -2726,13 +2853,15 @@ class RadioApp(ctk.CTk):
         self.file_label.pack(fill="x", padx=8)
 
         self.browse_audio_btn = ctk.CTkButton(
-            tab, text="📂 Browse Audio (pick several)", height=32,
+            tab, text="Browse Audio (pick several)",
+            image=self._icon("folder_open", 14, "#ffffff"), compound="left", height=32,
             fg_color=COLORS["accent"], text_color="#ffffff",
             hover_color=COLORS["accent_hover"],
             command=self._pick_file)
         self.browse_audio_btn.pack(fill="x", padx=8, pady=(4, 8))
 
-        ctk.CTkButton(tab, text="🎙 Add Mic Segment to Queue", height=32,
+        ctk.CTkButton(tab, text="Add Mic Segment to Queue",
+                       image=self._icon("mic", 14, COLORS["text2"]), compound="left", height=32,
                        fg_color="transparent", border_width=1,
                        border_color=COLORS["border"], hover_color=COLORS["bg_hover"],
                        text_color=COLORS["text2"],
@@ -2742,7 +2871,9 @@ class RadioApp(ctk.CTk):
         # A signal link is queued like any other item but has no file: it is
         # pulled live by ffmpeg while it airs (see AudioPlayer.play_stream).
         ctk.CTkFrame(tab, height=2, fg_color=COLORS["accent"]).pack(fill="x", padx=8, pady=(8, 4))
-        ctk.CTkLabel(tab, text="📡 Add Live Stream (.m3u8)",
+        ctk.CTkLabel(tab, text="Add Live Stream (.m3u8)",
+                      image=self._icon("broadcast", 14, COLORS["text2"]),
+                      compound="left",
                       font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["text2"]).pack(anchor="w", padx=8, pady=(8, 4))
 
@@ -2755,7 +2886,8 @@ class RadioApp(ctk.CTk):
         self.stream_url_entry.pack(side="left", fill="x", expand=True, padx=(0, 4))
         self._add_paste_menu(self.stream_url_entry)
         ctk.CTkButton(
-            stream_row, text="📋", width=32, height=32,
+            stream_row, text="", image=self._icon("clipboard", 16, COLORS["text"]),
+            width=32, height=32,
             fg_color=COLORS["bg_card"], hover_color=COLORS["accent"],
             command=lambda: self._paste_to_entry(self.stream_url_entry),
             font=ctk.CTkFont(size=16),
@@ -2768,7 +2900,8 @@ class RadioApp(ctk.CTk):
         self.stream_name_entry.pack(fill="x", padx=8, pady=(0, 4))
 
         self.btn_stream_add = ctk.CTkButton(
-            tab, text="📡 Add Stream to Queue", height=32,
+            tab, text="Add Stream to Queue",
+            image=self._icon("broadcast", 14, "#ffffff"), compound="left", height=32,
             fg_color=COLORS["accent"], text_color="#ffffff",
             hover_color=COLORS["accent_hover"],
             command=self._add_stream,
@@ -2783,7 +2916,8 @@ class RadioApp(ctk.CTk):
 
         # Manual Section
         ctk.CTkFrame(tab, height=2, fg_color=COLORS["accent"]).pack(fill="x", padx=8, pady=(8, 4))
-        ctk.CTkLabel(tab, text="✏️ Add Manually",
+        ctk.CTkLabel(tab, text="Add Manually", image=self._icon("edit", 14, COLORS["text2"]),
+                      compound="left",
                       font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["text2"]).pack(anchor="w", padx=8, pady=(8, 4))
 
@@ -2799,7 +2933,8 @@ class RadioApp(ctk.CTk):
                                              fg_color=COLORS["bg_input"], border_color=COLORS["border"], corner_radius=8)
         self.manual_duration.pack(fill="x", padx=8, pady=(0, 4))
 
-        ctk.CTkButton(tab, text="➕ Add Song", height=32,
+        ctk.CTkButton(tab, text="Add Song", image=self._icon("plus", 14, "#ffffff"),
+                       compound="left", height=32,
                        fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"],
                        command=self._add_manual).pack(fill="x", padx=8, pady=(0, 8))
 
@@ -2807,7 +2942,9 @@ class RadioApp(ctk.CTk):
         ctk.CTkFrame(tab, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=8, pady=4)
 
         # Insert Section
-        ctk.CTkLabel(tab, text="📌 Insert Song at Position",
+        ctk.CTkLabel(tab, text="Insert Song at Position",
+                      image=self._icon("pin", 14, COLORS["text2"]),
+                      compound="left",
                       font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["text2"]).pack(anchor="w", padx=8, pady=(8, 4))
 
@@ -2829,7 +2966,8 @@ class RadioApp(ctk.CTk):
                                         fg_color=COLORS["bg_input"], border_color=COLORS["border"], corner_radius=8)
         self.insert_dur.pack(side="left")
 
-        ctk.CTkButton(tab, text="📌 Insert", height=32,
+        ctk.CTkButton(tab, text="Insert", image=self._icon("pin", 14, COLORS["text2"]),
+                       compound="left", height=32,
                        fg_color="transparent", border_width=1,
                        border_color=COLORS["border"], hover_color=COLORS["bg_hover"],
                        text_color=COLORS["text2"],
@@ -2840,7 +2978,7 @@ class RadioApp(ctk.CTk):
         tab = self.tab_library
 
         self.search_entry = ctk.CTkEntry(
-            tab, placeholder_text="🔍 Search songs...",
+            tab, placeholder_text="Search songs...",
             fg_color=COLORS["bg"], border_color=COLORS["border"],
         )
         self.search_entry.pack(fill="x", padx=8, pady=(8, 6))
@@ -2861,7 +2999,8 @@ class RadioApp(ctk.CTk):
         )
         self.preset_name_entry.pack(side="left", fill="x", expand=True, padx=(0, 4))
 
-        ctk.CTkButton(row, text="💾 Save", width=70, height=32,
+        ctk.CTkButton(row, text="Save", image=self._icon("save", 14, "#ffffff"),
+                       compound="left", width=78, height=32,
                        fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"],
                        command=self._save_preset).pack(side="right")
 
@@ -2880,7 +3019,8 @@ class RadioApp(ctk.CTk):
         hdr = ctk.CTkFrame(tab, fg_color="transparent")
         hdr.pack(fill="x", padx=4, pady=(8, 4))
 
-        ctk.CTkLabel(hdr, text="📋 Application Log",
+        ctk.CTkLabel(hdr, text="Application Log", image=self._icon("list", 14, COLORS["accent"]),
+                      compound="left",
                       font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(side="left")
 
@@ -2896,14 +3036,16 @@ class RadioApp(ctk.CTk):
         # Auto-scroll toggle
         self._log_auto_scroll = True
         self.log_autoscroll_btn = ctk.CTkButton(
-            hdr, text="📌 Auto-scroll", width=100, height=26,
+            hdr, text="Auto-scroll", image=self._icon("pin", 12, COLORS["text"]),
+            compound="left", width=104, height=26,
             fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"],
             corner_radius=6, font=ctk.CTkFont(size=10),
             command=self._toggle_log_autoscroll)
         self.log_autoscroll_btn.pack(side="left", padx=2)
 
         # Clear button
-        ctk.CTkButton(hdr, text="🗑️ Clear", width=70, height=26,
+        ctk.CTkButton(hdr, text="Clear", image=self._icon("delete", 12, "#ffffff"),
+                       compound="left", width=78, height=26,
                        fg_color=COLORS["red"], hover_color=COLORS["red_hover"],
                        corner_radius=6, font=ctk.CTkFont(size=10),
                        command=self._clear_log).pack(side="right", padx=2)
@@ -2966,12 +3108,12 @@ class RadioApp(ctk.CTk):
         self._log_auto_scroll = not self._log_auto_scroll
         if self._log_auto_scroll:
             self.log_autoscroll_btn.configure(
-                text="📌 Auto-scroll",
+                text="Auto-scroll",
                 fg_color=COLORS["accent"])
             self.log_text.see("end")
         else:
             self.log_autoscroll_btn.configure(
-                text="📌 Pinned",
+                text="Pinned",
                 fg_color=COLORS["bg_hover"])
 
     def _clear_log(self) -> None:
@@ -2986,16 +3128,17 @@ class RadioApp(ctk.CTk):
     # This tab is a VIEW of that file plus the switch that turns it on; it
     # never edits history, only reads it, seals it, exports it or prunes it.
 
-    ASRUN_ICONS = {"music": "🎵", "mic": "🎙", "jingle": "🔔",
-                   "ad": "📢", "anthem": "🇹🇭", "stream": "📡",
-                   "relay": "🔗"}
+    ASRUN_ICONS = {"music": "music_note", "mic": "mic", "jingle": "bell",
+                   "ad": "megaphone", "anthem": "flag", "stream": "broadcast",
+                   "relay": "link"}
 
     def _build_asrun_tab(self) -> None:
         tab = self.asrun_frame
 
         hdr = ctk.CTkFrame(tab, fg_color="transparent")
         hdr.pack(fill="x", padx=6, pady=(8, 2))
-        ctk.CTkLabel(hdr, text="🧾 As-run Log",
+        ctk.CTkLabel(hdr, text="As-run Log", image=self._icon("receipt", 14, COLORS["accent"]),
+                     compound="left",
                      font=ctk.CTkFont(size=12, weight="bold"),
                      text_color=COLORS["accent"]).pack(side="left")
         self.asrun_switch_var = ctk.BooleanVar(value=self.asrun.enabled)
@@ -3016,7 +3159,8 @@ class RadioApp(ctk.CTk):
 
         nav = ctk.CTkFrame(tab, fg_color="transparent")
         nav.pack(fill="x", padx=4, pady=(6, 2))
-        prev_btn = ctk.CTkButton(nav, text="◀", width=28, height=24,
+        prev_btn = ctk.CTkButton(nav, text="", image=self._icon("prev", 12, COLORS["text2"]),
+                                 width=28, height=24,
                                  fg_color=COLORS["bg_hover"],
                                  hover_color=COLORS["border"],
                                  corner_radius=6,
@@ -3030,7 +3174,8 @@ class RadioApp(ctk.CTk):
             nav, text="—", width=118, font=ctk.CTkFont(size=11, weight="bold"),
             text_color=COLORS["text"])
         self.asrun_day_label.pack(side="left", padx=2)
-        next_btn = ctk.CTkButton(nav, text="▶", width=28, height=24,
+        next_btn = ctk.CTkButton(nav, text="", image=self._icon("next", 12, COLORS["text2"]),
+                                 width=28, height=24,
                                  fg_color=COLORS["bg_hover"],
                                  hover_color=COLORS["border"],
                                  corner_radius=6,
@@ -3061,33 +3206,34 @@ class RadioApp(ctk.CTk):
         # Six buttons have to share the sidebar width, so each one is a little
         # narrower than the old five — every one of them explains itself on
         # hover instead of stealing more room from the table.
-        for text, command, color, title, description in (
-            ("🔄 Refresh", self._asrun_refresh_now, COLORS["bg_hover"],
+        for icon_name, text, command, color, title, description in (
+            ("refresh", "Refresh", self._asrun_refresh_now, COLORS["bg_hover"],
              "Reload the list",
              "Re-read the selected day right now and redraw every row. The tab "
              "already polls while it is open — this is the manual pull."),
-            ("🔒 Seal", self._asrun_seal_day, COLORS["bg_hover"],
+            ("lock", "Seal", self._asrun_seal_day, COLORS["bg_hover"],
              "Seal this day",
              "Write the day's manifest (counts, aired seconds, file hash, chain "
              "state) so it can be proven later. Refused if the chain is broken."),
-            ("🔒 All days", self._asrun_seal_all_days, COLORS["bg_hover"],
+            ("lock", "All days", self._asrun_seal_all_days, COLORS["bg_hover"],
              "Seal every day",
              "Seal each earlier day that has no manifest yet. A day that was "
              "edited after sealing is refused, never sealed over."),
-            ("✅ Verify", self._asrun_verify_now, COLORS["bg_hover"],
+            ("check", "Verify", self._asrun_verify_now, COLORS["bg_hover"],
              "Verify this day",
              "Check every line against the hash chain and the sealed manifest, "
              "and list each problem: edited line, deleted row, truncated file."),
-            ("📤 CSV", self._asrun_export_csv, COLORS["bg_hover"],
+            ("upload", "CSV", self._asrun_export_csv, COLORS["bg_hover"],
              "Export CSV",
              "Save the selected day as a UTF-8 CSV for Excel: what aired, when, "
              "how long and why it stopped."),
-            ("🗑 Prune", self._asrun_prune, COLORS["red"],
+            ("delete", "Prune", self._asrun_prune, COLORS["red"],
              "Prune old days",
              "Delete log files older than the retention setting. Today is never "
              "deleted and the legal minimum still applies."),
         ):
-            btn = ctk.CTkButton(actions, text=text, width=57, height=24,
+            btn = ctk.CTkButton(actions, text=text, image=self._icon(icon_name, 11, COLORS["text"]),
+                                compound="left", width=57, height=24,
                                 fg_color=color, hover_color=COLORS["border"],
                                 corner_radius=6, font=ctk.CTkFont(size=9),
                                 command=command)
@@ -3144,7 +3290,7 @@ class RadioApp(ctk.CTk):
         target = current + _td(days=delta)
         today = _dt.now().replace(hour=0, minute=0, second=0, microsecond=0)
         if target > today:          # the future has no as-run record
-            self._show_toast("⏭ That day is still in the future")
+            self._show_toast("That day is still in the future")
             return
         self._asrun_day = target.strftime("%Y-%m-%d")
         self._refresh_asrun(force=True)
@@ -3179,7 +3325,7 @@ class RadioApp(ctk.CTk):
             if gaps:
                 summary += f"\n{gaps}"
             if self.asrun.last_error:
-                summary += f"\n⚠️ {self.asrun.last_error}"
+                summary += f"\n {self.asrun.last_error}"
                 self.asrun_summary_label.configure(
                     text=summary, text_color=COLORS["red"])
             elif gaps:
@@ -3247,13 +3393,13 @@ class RadioApp(ctk.CTk):
         row = ctk.CTkFrame(parent, fg_color=COLORS["bg_hover"], corner_radius=4)
         row.pack(fill="x", pady=1, padx=2)
         start = (item.get("ts_start") or "")[11:19] or "--:--:--"
-        icon = self.ASRUN_ICONS.get(item.get("kind", ""), "•")
+        icon = self.ASRUN_ICONS.get(item.get("kind", ""), "")
         title = item.get("title") or "?"
         if item.get("artist"):
             title = f"{item['artist']} — {title}"
         duration = item.get("actual_duration")
         if item.get("open"):
-            status, color = "⏳ on air now", COLORS["orange"]
+            status, color = "on air now", COLORS["orange"]
         else:
             status = END_REASON_LABELS.get(item.get("ended_why", ""),
                                             item.get("ended_why") or "—")
@@ -3263,9 +3409,13 @@ class RadioApp(ctk.CTk):
             }.get(item.get("ended_why", ""), COLORS["orange"])
         top = ctk.CTkFrame(row, fg_color="transparent")
         top.pack(fill="x", padx=4, pady=(3, 0))
-        ctk.CTkLabel(top, text=f"{start} {icon}", width=76, anchor="w",
+        ctk.CTkLabel(top, text=start, width=60, anchor="w",
                      font=ctk.CTkFont(size=10),
                      text_color=COLORS["text3"]).pack(side="left")
+        if icon:
+            ctk.CTkLabel(top, text="",
+                         image=self._icon(icon, 12, COLORS["text3"])
+                         ).pack(side="left", padx=(0, 4))
         ctk.CTkLabel(top, text=title, anchor="w", justify="left",
                      font=ctk.CTkFont(size=10), text_color=COLORS["text"],
                      wraplength=196).pack(side="left", fill="x", expand=True)
@@ -3289,7 +3439,7 @@ class RadioApp(ctk.CTk):
         self._asrun_last_store = None
         self._asrun_last_count = None
         self._refresh_asrun(force=True)
-        self._show_toast(f"🔄 Reloaded {self._asrun_selected_day()}")
+        self._show_toast(f"Reloaded {self._asrun_selected_day()}")
 
     def _asrun_toggle_enabled(self) -> None:
         on = bool(self.asrun_switch_var.get())
@@ -3297,11 +3447,11 @@ class RadioApp(ctk.CTk):
         self.asrun_switch.configure(text="Record" if on else "Off")
         self._mark_settings_dirty()
         if on:
-            self._show_toast("🧾 As-run recording on → "
+            self._show_toast("As-run recording on → "
                              f"{self.asrun.folder}")
         else:
             self.asrun.end_active("stopped")
-            self._show_toast("🧾 As-run recording off")
+            self._show_toast("As-run recording off")
         self._refresh_asrun(force=True)
 
     def _asrun_apply_keep(self) -> None:
@@ -3310,22 +3460,22 @@ class RadioApp(ctk.CTk):
         except (TypeError, ValueError):
             days = DEFAULT_KEEP_DAYS
         if days < LEGAL_MIN_DAYS:
-            self._show_toast(f"⚠️ Keep at least {LEGAL_MIN_DAYS} days")
+            self._show_toast(f"Keep at least {LEGAL_MIN_DAYS} days")
             days = LEGAL_MIN_DAYS
         self.asrun_keep_days = days
         self.asrun.configure(keep_days=days)
         self.asrun_keep_entry.delete(0, "end")
         self.asrun_keep_entry.insert(0, str(days))
         self._mark_settings_dirty()
-        self._show_toast(f"🗓 Keeping as-run for {days} days")
+        self._show_toast(f"Keeping as-run for {days} days")
 
     def _asrun_seal_day(self) -> None:
         day = self._asrun_selected_day()
         manifest = self.asrun.write_manifest(day)
         if manifest is None:
-            self._show_toast(f"⚠️ No log file for {day} to seal")
+            self._show_toast(f"No log file for {day} to seal")
             return
-        self._show_toast(f"🔒 Sealed {day} ({manifest['items']} items · "
+        self._show_toast(f"Sealed {day} ({manifest['items']} items · "
                          f"chain {'intact' if manifest['chain_ok'] else 'broken'})")
         self._refresh_asrun(force=True)
 
@@ -3363,7 +3513,7 @@ class RadioApp(ctk.CTk):
             report = self.asrun.seal_all()
         except Exception:
             logging.getLogger("freq.gui").exception("as-run seal-all failed")
-            self._show_toast("⚠️ Sealing all days failed")
+            self._show_toast("Sealing all days failed")
             return
         sealed = report.get("sealed") or []
         refused = report.get("refused") or []
@@ -3372,14 +3522,14 @@ class RadioApp(ctk.CTk):
             # and the operator is told which one and why.
             first = refused[0]
             self._show_toast(
-                f"⚠️ Could not seal {len(refused)} day(s) — {first['day']}: "
+                f"Could not seal {len(refused)} day(s) — {first['day']}: "
                 f"{first.get('reason') or ''}"[:160], duration=6000)
         elif sealed:
-            self._show_toast(f"🔒 Sealed {len(sealed)} day(s): "
+            self._show_toast(f"Sealed {len(sealed)} day(s): "
                              f"{', '.join(sealed[:3])}"
                              + (" …" if len(sealed) > 3 else ""))
         else:
-            self._show_toast("🔒 Every day is already sealed")
+            self._show_toast("Every day is already sealed")
         self._refresh_asrun(force=True)
 
     def _asrun_verify_now(self) -> None:
@@ -3395,17 +3545,17 @@ class RadioApp(ctk.CTk):
                 f"manifest: {result['manifest']}",
                 "Result: the hash chain is intact, no line was edited",
             ]
-            messagebox.showinfo("✅ As-run verify", "\n".join(lines))
+            messagebox.showinfo("As-run verify", "\n".join(lines))
             return
         details = "\n".join(f"• {e}" for e in result["errors"][:12])
         messagebox.showwarning(
-            "⚠️ As-run verify",
+            "As-run verify",
             f"Day: {day}\n{len(result['errors'])} problem(s) found:\n{details}")
 
     def _asrun_export_csv(self) -> None:
         day = self._asrun_selected_day()
         if not self.asrun.stats(day)["exists"]:
-            self._show_toast(f"⚠️ No log for {day}")
+            self._show_toast(f"No log for {day}")
             return
         path = filedialog.asksaveasfilename(
             title="Export as-run", defaultextension=".csv",
@@ -3415,10 +3565,10 @@ class RadioApp(ctk.CTk):
             return
         written = self.asrun.export_csv(day, path)
         if written:
-            self._show_toast(f"📤 {Path(written).name} "
+            self._show_toast(f"{Path(written).name} "
                              f"({len(self.asrun.read_day(day))} items)")
         else:
-            self._show_toast(f"⚠️ Export failed: {self.asrun.last_error}")
+            self._show_toast(f"Export failed: {self.asrun.last_error}")
 
     def _asrun_prune(self) -> None:
         days = self.asrun.keep_days
@@ -3432,7 +3582,7 @@ class RadioApp(ctk.CTk):
         except ValueError as err:
             messagebox.showerror("Prune as-run", str(err))
             return
-        self._show_toast(f"🗑 Deleted {len(removed)} day(s)" if removed else "🗑 Nothing to delete")
+        self._show_toast(f"Deleted {len(removed)} day(s)"if removed else "Nothing to delete")
 
     def _poll_asrun(self) -> None:
         """Timer tick: keep the visible day table current. Cheap when hidden.
@@ -3522,39 +3672,47 @@ class RadioApp(ctk.CTk):
         self.np_accent.pack(fill="x", side="bottom")
         self.np_accent.pack_propagate(False)
 
-        self.np_bar = ctk.CTkFrame(self, fg_color=COLORS["bg_card"], corner_radius=0, height=120)
+        self.np_bar = ctk.CTkFrame(self, fg_color=COLORS["bg_card"], corner_radius=0, height=184)
         self.np_bar.pack(fill="x", side="bottom")
         self.np_bar.pack_propagate(False)
-        bar = self.np_bar
 
-        inner = ctk.CTkFrame(bar, fg_color="transparent")
-        inner.pack(fill="both", expand=True, padx=16, pady=10)
+        # Prototype player bar (Nov 2026): info left, time-left + next up
+        # right, waveform row, transport + mode pills.
+        self.player_bar = PlayerBar(
+            self.np_bar,
+            on_prev=self._prev_track,
+            on_play=self._toggle_play,
+            on_next=self._next_track,
+            on_shuffle=self._toggle_shuffle,
+            on_repeat=self._toggle_repeat,
+            on_crossfade=self._toggle_crossfade,
+            on_auto_gain=self._toggle_auto_gain,
+            on_auto_cue=self._toggle_auto_cue,
+            on_output=self._toggle_output_panel,
+            on_ad_break=lambda: self._arm_danger("ad"),
+            on_schedule=self._show_scheduler_dialog,
+            on_seek=self._on_waveform_seek,
+        )
+        self.player_bar.pack(fill="both", expand=True)
 
-        # Left: Song info
-        info = ctk.CTkFrame(inner, fg_color="transparent")
-        info.pack(side="left", fill="both", expand=True)
-
-        # Marquee for long titles: title past the widget edge just clips —
-        # 460 px per paint tick. Pauses while paused.
-        self.np_title = ctk.CTkLabel(info, text="No song playing",
-                                      font=ctk.CTkFont(size=16, weight="bold"),
-                                      text_color=COLORS["text"], anchor="w")
-        self.np_title.pack(fill="x")
+        # Legacy widget names are aliases of the bar's labels and buttons, so
+        # the rest of the app (and the suites that read np_*) keeps working.
+        pb = self.player_bar
+        self.np_title = pb.lbl_title
+        self.np_artist = pb.lbl_artist
+        self.np_position = pb.lbl_position
+        self.np_status = pb.lbl_status
+        self.np_time_cur = pb.lbl_cur
+        self.np_time_total = pb.lbl_total
+        self.np_progress = pb.progress
+        self.waveform = pb.waveform
+        self.btn_play = pb.btn_play
+        self.btn_shuffle = pb.btn_shuffle
+        self.btn_repeat = pb.btn_repeat
+        self.btn_crossfade = pb.btn_crossfade
+        self.btn_auto_gain = pb.btn_auto_gain
+        self.btn_auto_cue = pb.btn_auto_cue
         self._start_title_marquee(self.np_title)
-
-        self.np_artist = ctk.CTkLabel(info, text="Select a song from queue to start",
-                                       font=ctk.CTkFont(size=11),
-                                       text_color=COLORS["text2"], anchor="w")
-        self.np_artist.pack(fill="x")
-
-        self.np_status = ctk.CTkLabel(info, text="",
-                                       font=ctk.CTkFont(size=10),
-                                       text_color=COLORS["orange"], anchor="w")
-        self.np_status.pack(fill="x")
-
-        # VU Meter — stereo level display
-        self.vu_meter = VumeterWidget(info, width=280, height=64, bg=COLORS["bg_card"])
-        self.vu_meter.pack(fill="x", pady=(2, 0))
 
         self._download_mode = False
         # Conversion timing: yt-dlp's FFmpeg postprocessor reports no
@@ -3567,6 +3725,7 @@ class RadioApp(ctk.CTk):
         self._jingle_playing = False
         self._jingle_was_playing = False
         self._ad_playing = False
+        self._ad_was_playing = False
         # A break that was started by a "break then stop" end mark: when the
         # break finishes, the rundown ends instead of advancing.
         self._stop_after_break = False
@@ -3615,82 +3774,18 @@ class RadioApp(ctk.CTk):
         # Start anthem scheduler
         self.anthem.start()
 
-        # Center: Controls
-        controls = ctk.CTkFrame(inner, fg_color="transparent")
-        controls.pack(side="left", padx=40)
+        # Output panel: device selector, mute/volume, Dual Output, VU meter.
+        # Built hidden and shown as an overlay by the bar's Output button.
+        self.output_panel = ctk.CTkFrame(
+            self.np_bar, fg_color=COLORS["bg_card"],
+            border_width=1, border_color=COLORS["border"], corner_radius=10)
+        self._build_output_panel(self.output_panel)
+        self._output_panel_open = False
 
-        btn_row = ctk.CTkFrame(controls, fg_color="transparent")
-        btn_row.pack()
-
-        prev_btn = ctk.CTkButton(btn_row, text="⏮", width=44, height=44, corner_radius=22,
-                       fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
-                       font=ctk.CTkFont(size=16),
-                       text_color=COLORS["text"],
-                       command=self._prev_track)
-        prev_btn.pack(side="left", padx=4)
-        ToolTip(prev_btn, text="Previous", description="Play previous song")
-
-        self.btn_play = ctk.CTkButton(
-            btn_row, text="▶", width=56, height=56, corner_radius=28,
-            fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"],
-            font=ctk.CTkFont(size=20),
-            text_color="#ffffff",
-            command=self._toggle_play,
-        )
-        self.btn_play.pack(side="left", padx=4)
-        ToolTip(self.btn_play, text="Play / Pause", description="Toggle playback")
-
-        next_btn = ctk.CTkButton(btn_row, text="⏭", width=44, height=44, corner_radius=22,
-                       fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
-                       font=ctk.CTkFont(size=16),
-                       text_color=COLORS["text"],
-                       command=self._next_track)
-        next_btn.pack(side="left", padx=4)
-        ToolTip(next_btn, text="Next", description="Play next song")
-
-        # Secondary row: Shuffle / Repeat / Crossfade
-        mode_row = ctk.CTkFrame(controls, fg_color="transparent")
-        mode_row.pack(pady=(6, 0))
-
-        self.btn_shuffle = ctk.CTkButton(mode_row, text="🔀", width=36, height=30, corner_radius=8,
-            fg_color="transparent", hover_color=COLORS["bg_hover"],
-            font=ctk.CTkFont(size=14),
-            command=self._toggle_shuffle)
-        self.btn_shuffle.pack(side="left", padx=4)
-        ToolTip(self.btn_shuffle, text="Shuffle", description="Toggle shuffle mode")
-
-        self.btn_repeat = ctk.CTkButton(mode_row, text="🔁", width=36, height=30, corner_radius=8,
-            fg_color="transparent", hover_color=COLORS["bg_hover"],
-            font=ctk.CTkFont(size=14),
-            command=self._toggle_repeat)
-        self.btn_repeat.pack(side="left", padx=4)
-        ToolTip(self.btn_repeat, text="Repeat", description="Toggle repeat mode")
-
-        self.btn_crossfade = ctk.CTkButton(mode_row, text="🔄", width=36, height=30, corner_radius=8,
-            fg_color="transparent", hover_color=COLORS["bg_hover"],
-            font=ctk.CTkFont(size=14),
-            command=self._toggle_crossfade)
-        self.btn_crossfade.pack(side="left", padx=4)
-        ToolTip(self.btn_crossfade, text="Crossfade", description="Toggle crossfade between songs")
-
-        self.btn_auto_gain = ctk.CTkButton(mode_row, text="📢", width=36, height=30, corner_radius=8,
-            fg_color="transparent", hover_color=COLORS["bg_hover"],
-            font=ctk.CTkFont(size=14),
-            command=self._toggle_auto_gain)
-        self.btn_auto_gain.pack(side="left", padx=4)
-        ToolTip(self.btn_auto_gain, text="Loudness Auto-Gain",
-                description="Play every track at the same loudness (-14 LUFS)")
-
-        self.btn_auto_cue = ctk.CTkButton(mode_row, text="⏱", width=36, height=30, corner_radius=8,
-            fg_color="transparent", hover_color=COLORS["bg_hover"],
-            font=ctk.CTkFont(size=14),
-            command=self._toggle_auto_cue)
-        self.btn_auto_cue.pack(side="left", padx=4)
-        ToolTip(self.btn_auto_cue, text="Auto-cue", description="Skip silence at the start of each song")
-
-        # Right: Device selector + Position
-        right_frame = ctk.CTkFrame(inner, fg_color="transparent")
-        right_frame.pack(side="right")
+    def _build_output_panel(self, panel) -> None:
+        """Build the Output popup: device rows, volume, Dual Output, VU."""
+        right_frame = ctk.CTkFrame(panel, fg_color="transparent")
+        right_frame.pack(fill="x", padx=12, pady=10)
 
         # Two UNIFORM output rows (device dropdown + its own loudness):
         # row 1 = main output, row 2 = Dual Output mirror. Same widget
@@ -3721,7 +3816,8 @@ class RadioApp(ctk.CTk):
         )
         self.device_menu.pack(side="left")
 
-        ctk.CTkButton(dev_frame, text="🔄", width=26, height=26,
+        ctk.CTkButton(dev_frame, text="", image=self._icon("refresh", 12, COLORS["text"]),
+                       width=26, height=26,
                        fg_color=COLORS["bg_hover"], hover_color=COLORS["border"], corner_radius=8,
                        font=ctk.CTkFont(size=12),
                        command=self._refresh_device_list).pack(side="left", padx=(4, 0))
@@ -3730,7 +3826,8 @@ class RadioApp(ctk.CTk):
         self._muted = False
         self._saved_vol = 80.0
         self.btn_mute = ctk.CTkButton(
-            dev_frame, text="🔊", width=28, height=26,
+            dev_frame, text="", image=self._icon("volume", 16, COLORS["text2"]),
+            width=28, height=26,
             fg_color="transparent", hover_color=COLORS["bg_hover"],
             font=ctk.CTkFont(size=14),
             command=self._toggle_mute,
@@ -3789,10 +3886,11 @@ class RadioApp(ctk.CTk):
         ToolTip(self.dual_menu, text="Dual Output",
                 description="Mirror the whole broadcast mix to a second speaker")
 
-        ctk.CTkLabel(dual_frame, text="🔄", width=26, height=26,
-                     font=ctk.CTkFont(size=12)).pack(side="left", padx=(4, 0))
+        ctk.CTkLabel(dual_frame, text="", image=self._icon("refresh", 12, COLORS["text3"]),
+                     width=26, height=26).pack(side="left", padx=(4, 0))
 
-        self.dual_mute = ctk.CTkLabel(dual_frame, text="🔊",
+        self.dual_mute = ctk.CTkLabel(dual_frame, text="",
+                                      image=self._icon("volume", 14, COLORS["text2"]),
                                       font=ctk.CTkFont(size=14), width=28)
         self.dual_mute.pack(side="left", padx=(6, 2))
 
@@ -3819,42 +3917,22 @@ class RadioApp(ctk.CTk):
         self.dual_device_menu = self.dual_menu  # smoke-suite alias
         self._refresh_dual_device_list()
 
-        # Position label — bottom-right, alone on its own row
-        self.np_position = ctk.CTkLabel(right_frame, text="-- / --",
-                                         font=ctk.CTkFont(size=12),
-                                         text_color=COLORS["text3"])
-        self.np_position.pack(anchor="e", pady=(6, 0))
+        # VU meter — stereo level display (kept alive while the panel is hidden).
+        self.vu_meter = VumeterWidget(right_frame, width=280, height=64,
+                                      bg=COLORS["bg_card"])
+        self.vu_meter.pack(fill="x", pady=(8, 0))
 
-        # Waveform display — above progress bar
-        self.waveform = WaveformWidget(inner, width=400, height=40,
-                                        bg=COLORS["bg_card"])
-        self.waveform.pack(side="bottom", fill="x", padx=(0, 0), pady=(2, 0))
-        self.waveform.set_on_seek(self._on_waveform_seek)
-
-        # Progress bar — spans full width below everything
-        prog_frame = ctk.CTkFrame(inner, fg_color="transparent")
-        prog_frame.pack(side="bottom", fill="x", padx=(0, 0), pady=(2, 0))
-
-        self.np_time_cur = ctk.CTkLabel(prog_frame, text="0:00",
-                                         font=ctk.CTkFont(size=10),
-                                         text_color=COLORS["text3"], width=50)
-        self.np_time_cur.pack(side="left")
-
-        self.np_progress = ctk.CTkSlider(
-            prog_frame, from_=0, to=100,
-            width=300, height=14,
-            fg_color=COLORS["border"],
-            progress_color=COLORS["accent"],
-            button_color=COLORS["accent"],
-            button_hover_color=COLORS["accent_hover"],
-        )
-        self.np_progress.set(0)
-        self.np_progress.pack(side="left", fill="x", expand=True, padx=8)
-
-        self.np_time_total = ctk.CTkLabel(prog_frame, text="0:00",
-                                           font=ctk.CTkFont(size=10),
-                                           text_color=COLORS["text3"], width=50)
-        self.np_time_total.pack(side="right")
+    def _toggle_output_panel(self) -> None:
+        """Show/hide the Output popup over the player bar."""
+        panel = getattr(self, "output_panel", None)
+        if panel is None:
+            return
+        self._output_panel_open = not getattr(self, "_output_panel_open", False)
+        if self._output_panel_open:
+            panel.place(relx=1.0, rely=0.0, x=-12, y=8, anchor="ne")
+            panel.lift()
+        else:
+            panel.place_forget()
 
     # ═══════════════════════════════════════
     # Queue Rendering (virtualized: one canvas, visible rows only)
@@ -3920,8 +3998,8 @@ class RadioApp(ctk.CTk):
             self._clear_queue_children()
             empty_frame = ctk.CTkFrame(self.queue_frame, fg_color="transparent")
             empty_frame.pack(pady=60, fill="x")
-            ctk.CTkLabel(empty_frame, text="📭",
-                          font=ctk.CTkFont(size=36)).pack()
+            ctk.CTkLabel(empty_frame, text="", image=self._icon("inbox", 36, COLORS["text3"])
+                          ).pack()
             ctk.CTkLabel(empty_frame, text="Queue is empty",
                           font=ctk.CTkFont(size=14, weight="bold"),
                           text_color=COLORS["text2"]).pack(pady=(8, 4))
@@ -4470,11 +4548,6 @@ class RadioApp(ctk.CTk):
         self._queue_wait = plan["wait"]
         self._queue_wait_kind = plan["wait_kind"]
 
-    @staticmethod
-    def _plan_icon(kind: str) -> str:
-        return {"jingle": "🔔", "ad": "📢", "anthem": "🇹🇭",
-                "wait": "📥"}.get(kind, "•")
-
     def _queue_transfer_text(self) -> str:
         """The transfer in flight, with the clock time it should be done."""
         try:
@@ -4487,7 +4560,7 @@ class RadioApp(ctk.CTk):
             if status == "downloading":
                 pct = float(state.get("pct") or 0.0)
                 eta = self._download_stall_seconds()
-                bits = [f"📥 download {pct:.0f}%"]
+                bits = [f"download {pct:.0f}%"]
                 if eta > 0:
                     bits.append(f"ready ~{self._clock_time(time.time() + eta)}")
                     bits.append(f"{self._fmt_dur(eta)} left")
@@ -4497,7 +4570,7 @@ class RadioApp(ctk.CTk):
                 return " · ".join(bits)
             if status == "processing":
                 est = self._convert_estimate()
-                bits = ["🔄 convert", f"{self._fmt_dur(elapsed)} elapsed"]
+                bits = ["convert", f"{self._fmt_dur(elapsed)} elapsed"]
                 if est > 0:
                     left = max(0.0, est - elapsed)
                     bits.append(f"ready ~{self._clock_time(time.time() + left)}")
@@ -4538,9 +4611,9 @@ class RadioApp(ctk.CTk):
                 if step is None:
                     continue
                 n = step - remaining
-                parts.append(f"{self._plan_icon(kind)} {label} after "
+                parts.append(f"{label} after "
                              f"{n} more song{'s' if n != 1 else ''}")
-            return ["⏭ later: " + " · ".join(parts)] if parts else []
+            return ["later: "+ "· ".join(parts)] if parts else []
         except Exception:
             return []
 
@@ -4554,7 +4627,7 @@ class RadioApp(ctk.CTk):
         and a transfer says how long it still needs.
 
         Only the FIRST insert of a kind is spelled out: a 50-song queue with a
-        jingle every five songs used to repeat "🔔 jingle HH:MM:SS (00:06)"
+        jingle every five songs used to repeat "jingle HH:MM:SS (00:06)"
         five times and wrap over three lines, hiding the ad and anthem behind
         "+47 more". The rest are counted once at the end.
         """
@@ -4568,14 +4641,14 @@ class RadioApp(ctk.CTk):
             kind = event["kind"]
             secs = float(event.get("secs") or 0.0)
             length = self._fmt_dur(secs) if secs > 0 else "length ?"
-            parts.append(f"{self._plan_icon(kind)} {kind} "
+            parts.append(f"{kind} "
                          f"{self._clock_time(event['start'])} ({length})")
         lines = []
         if parts:
             hidden = len(events) - len(first_by_kind)
             if hidden > 0:
                 parts.append(f"+{hidden} more")
-            lines.append("⏭ next: " + " · ".join(parts))
+            lines.append("next: "+ "· ".join(parts))
         lines.extend(self._queue_beyond_text())
         transfer = self._queue_transfer_text()
         if transfer:
@@ -4686,15 +4759,31 @@ class RadioApp(ctk.CTk):
             fill=bg, outline=outline, width=1 if outline else 0)]
 
         # Left rail: play marker (or position), then the source icon.
-        status = (("▶️" if self._playing else "⏸️") if is_current
-                  else f"{orig_i + 1}.")
-        items.append(canvas.create_text(
-            left + 12, mid, text=status, anchor="w",
-            fill=COLORS["accent"] if is_current else COLORS["text3"],
-            font=_queue_font(11)))
-        items.append(canvas.create_text(
-            left + 40, mid, text=self._queue_row_icon(song), anchor="w",
-            fill=COLORS["text"], font=_queue_font(12)))
+        if is_current:
+            status_name = "pause" if self._playing else "play"
+            status_photo = self._icon_photo(status_name, 12, COLORS["accent"])
+            if status_photo is not None:
+                items.append(canvas.create_image(
+                    left + 12, mid, image=status_photo, anchor="w",
+                    tags=("row-status", f"icon-{status_name}")))
+            else:
+                items.append(canvas.create_text(
+                    left + 12, mid, text=status_name.title(), anchor="w",
+                    fill=COLORS["accent"], font=_queue_font(11)))
+        else:
+            items.append(canvas.create_text(
+                left + 12, mid, text=f"{orig_i + 1}.", anchor="w",
+                fill=COLORS["text3"], font=_queue_font(11)))
+        source_name = self._queue_row_icon(song)
+        source_photo = self._icon_photo(source_name, 14, COLORS["text"])
+        if source_photo is not None:
+            items.append(canvas.create_image(
+                left + 40, mid, image=source_photo, anchor="w",
+                tags=("row-icon", f"icon-{source_name}")))
+        else:
+            items.append(canvas.create_text(
+                left + 40, mid, text=source_name, anchor="w",
+                fill=COLORS["text"], font=_queue_font(11)))
         # Right side of the card: the scheduled start–stop clock time
         # (HH:MM:SS–HH:MM:SS), then the length. A narrow card drops the clock
         # and hands the room back to the title instead of squeezing both
@@ -4721,9 +4810,15 @@ class RadioApp(ctk.CTk):
         # the flag plus a dimmed title is unmistakable at a glance.
         flag_left, flag_right = self._queue_flag_span(card_right)
         if skipped:
-            items.append(canvas.create_text(
-                (flag_left + flag_right) / 2, mid, text="⚑", anchor="center",
-                fill=COLORS["orange"], font=_queue_font(13, True)))
+            flag_photo = self._icon_photo("flag", 13, COLORS["orange"])
+            if flag_photo is not None:
+                items.append(canvas.create_image(
+                    (flag_left + flag_right) / 2, mid, image=flag_photo,
+                    tags=("row-flag", "icon-flag")))
+            else:
+                items.append(canvas.create_text(
+                    (flag_left + flag_right) / 2, mid, text="Flag", anchor="center",
+                    fill=COLORS["orange"], font=_queue_font(10, True)))
         if is_current:
             title_fill = COLORS["accent"]
         elif skipped:
@@ -4768,24 +4863,35 @@ class RadioApp(ctk.CTk):
             items.append(canvas.create_oval(cap_x, mid - 4, cap_x + 8, mid + 4,
                                             fill=color, outline=""))
         action = str(getattr(song, "note_action", "none") or "none")
-        badge = ""
+        text_right = card_right - 18
         if action != "none":
             label = RadioQueue.NOTE_ACTION_LABELS.get(action, action)
-            badge = f"⏸ {label}"
-        text_right = card_right - 18
-        if badge:
             badge_id = canvas.create_text(
-                text_right, mid, text=badge, anchor="e", fill=color,
+                text_right, mid, text=label, anchor="e", fill=color,
                 font=_queue_font(10, True))
             items.append(badge_id)
             try:
-                text_right = canvas.bbox(badge_id)[0] - 10
+                badge_left = canvas.bbox(badge_id)[0]
             except Exception:
-                text_right = card_right - 150
-        room = max(60, text_right - (left + 32))
+                badge_left = card_right - 110
+            pause_photo = self._icon_photo("pause", 10, color)
+            if pause_photo is not None:
+                items.append(canvas.create_image(
+                    badge_left - 6, mid, image=pause_photo, anchor="e",
+                    tags=("note-badge-icon", "icon-pause")))
+                text_right = badge_left - 18
+            else:
+                text_right = badge_left - 10
+        note_photo = self._icon_photo("note", 13, color)
+        title_x = left + 32
+        if note_photo is not None:
+            items.append(canvas.create_image(
+                title_x, mid, image=note_photo, anchor="w",
+                tags=("note-icon", "icon-note")))
+            title_x += 18
+        room = max(60, text_right - title_x)
         items.append(canvas.create_text(
-            left + 32, mid, text=self._ellipsize("📝 " + (song.title or "Note"),
-                                                 room, 12),
+            title_x, mid, text=self._ellipsize(song.title or "Note", room, 12),
             anchor="w", fill=color, font=_queue_font(12, True)))
         return items
 
@@ -4967,22 +5073,22 @@ class RadioApp(ctk.CTk):
 
     @classmethod
     def _queue_row_icon(cls, song) -> str:
-        """Source badge for a card — total, whatever the Song object holds."""
+        """Source badge (icons/<name>.svg) for a card."""
         source = getattr(song, "source", "") or ""
         try:
             if source == "youtube":
-                return "⚡" if song_cache.has(getattr(song, "id", "")) else "🔗"
+                return "bolt" if song_cache.has(getattr(song, "id", "")) else "link"
             if source == "mic":
-                return "🎙"
+                return "mic"
             if source == "file":
-                return "📁"
+                return "folder"
             if source == "stream":
-                return "📡"
+                return "broadcast"
             if source == "note":
-                return "📝"
+                return "note"
         except Exception:
             pass
-        return "🎵"
+        return "music_note"
 
     # ── Scroll following ─────────────────────────────────────────
 
@@ -5090,7 +5196,7 @@ class RadioApp(ctk.CTk):
         """Right-click in the gap between two songs: add a note line there."""
         menu = tk.Menu(self, tearoff=0, bg=COLORS["bg_card"], fg=COLORS["text"],
                        activebackground=COLORS["accent"], activeforeground="white")
-        menu.add_command(label="📝  Add note line here",
+        menu.add_command(label="Add note line here",
                          command=lambda: self._open_note_editor(insert_at))
         if self._queue_undo:
             menu.add_command(label="↩  Undo", command=self._undo_queue)
@@ -5120,16 +5226,12 @@ class RadioApp(ctk.CTk):
             str(getattr(existing, "note_action", "none") or "none"),
             actions[0][1])
 
-        dlg = ctk.CTkToplevel(self)
-        dlg.title("📝 Note line")
-        dlg.geometry("400x300")
-        dlg.configure(fg_color=COLORS["bg"])
-        dlg.transient(self)
-        dlg.grab_set()
-        dlg.resizable(False, False)
-        ctk.CTkLabel(dlg, text="📝 Edit note line" if existing else "📝 New note line",
-                     font=ctk.CTkFont(size=14, weight="bold"),
-                     text_color=COLORS["text"]).pack(pady=(14, 8))
+        window = FreQWindow(
+            self, ("Edit note line" if existing else "New note line"),
+            icon="note",
+            subtitle="A line that is not audio — the rundown acts on it",
+            size=(400, 380))
+        dlg = window.body
 
         ctk.CTkLabel(dlg, text="Text", text_color=COLORS["text2"],
                      font=ctk.CTkFont(size=11)).pack(anchor="w", padx=24)
@@ -5159,7 +5261,7 @@ class RadioApp(ctk.CTk):
             action = next((key for key, label in actions
                            if label == action_var.get()), "none")
             self._apply_note_edit(existing, position, text, color, action)
-            dlg.destroy()
+            window.close()
 
         def delete() -> None:
             self._push_queue_undo("delete note")
@@ -5167,26 +5269,15 @@ class RadioApp(ctk.CTk):
                 self.rq.remove_song(self.rq.queue.index(existing))
             except (ValueError, AttributeError):
                 pass
-            dlg.destroy()
+            window.close()
             self._refresh_queue(keep_scroll=True)
-            self._show_toast("📝 Note line removed")
+            self._show_toast("Note line removed")
 
-        row = ctk.CTkFrame(dlg, fg_color="transparent")
-        row.pack(side="bottom", fill="x", padx=18, pady=(6, 14))
-        ctk.CTkButton(row, text="Cancel", width=80, height=30, corner_radius=8,
-                      fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
-                      text_color=COLORS["text"], command=dlg.destroy
-                      ).pack(side="right", padx=(6, 0))
-        ctk.CTkButton(row, text="Save", width=90, height=30, corner_radius=8,
-                      fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"],
-                      command=apply).pack(side="right")
+        window.add_button("Cancel", window.close, kind="ghost", width=80)
+        window.add_button("Save", apply, kind="primary", width=90, default=True)
         if existing is not None:
-            ctk.CTkButton(row, text="🗑 Delete", width=92, height=30,
-                          corner_radius=8, fg_color=COLORS["red"],
-                          hover_color=COLORS["red_hover"], text_color="#ffffff",
-                          command=delete).pack(side="left")
-        dlg.bind("<Return>", lambda _e: apply())
-        dlg.protocol("WM_DELETE_WINDOW", dlg.destroy)
+            window.add_button("Delete", delete, kind="danger", width=92,
+                              side="left", icon="delete")
 
     def _apply_note_edit(self, existing, position: int, text: str,
                          color: str, action: str) -> None:
@@ -5203,7 +5294,7 @@ class RadioApp(ctk.CTk):
             self._push_queue_undo("add note")
             self.rq.add_note(position, text, color, action)
         self._refresh_queue(keep_scroll=True)
-        self._show_toast("📝 Note line saved")
+        self._show_toast("Note line saved")
 
     def _toggle_skip_flag(self, index: int) -> None:
         """Pin / clear the temporary skip flag on one queue row."""
@@ -5218,8 +5309,8 @@ class RadioApp(ctk.CTk):
         # the rundown reaches it.
         self._refresh_queue(keep_scroll=True)
         title = getattr(song, "title", "") or "song"
-        self._show_toast((f"⚑ Skipping '{title}' — the rundown will step over it"
-                          if song.skip else f"⚑ Back in the rundown: '{title}'"))
+        self._show_toast((f"Skipping '{title}'— the rundown will step over it"
+                          if song.skip else f"Back in the rundown: '{title}'"))
 
     # ── Undo / redo for queue edits ────────────────────────────────
     # A snapshot is the queue plus the position on air. Ops that destroy or
@@ -5325,7 +5416,7 @@ class RadioApp(ctk.CTk):
         pos = self._queue_pos_by_index.get(index)
         if pos is not None:
             self._queue_paint_row(pos)
-        self._show_toast(f"🎯 {_END_LABEL[mode]}", 2500)
+        self._show_toast(f"{_END_LABEL[mode]}", 2500)
 
     def _on_queue_canvas_double(self, event):
         pos = self._queue_pos_at(event)
@@ -5352,12 +5443,12 @@ class RadioApp(ctk.CTk):
         """Right-click on a note line: edit it, or remove it."""
         menu = tk.Menu(self, tearoff=0, bg=COLORS["bg_card"], fg=COLORS["text"],
                        activebackground=COLORS["accent"], activeforeground="white")
-        menu.add_command(label="📝  Edit note…",
+        menu.add_command(label="Edit note…",
                          command=lambda: self._open_note_editor(index))
-        menu.add_command(label="📝  Add note line below",
+        menu.add_command(label="Add note line below",
                          command=lambda: self._open_note_editor(index + 1))
         menu.add_separator()
-        menu.add_command(label="🗑  Delete note line",
+        menu.add_command(label="Delete note line",
                          command=lambda: self._delete_note_at(index))
         try:
             menu.tk_popup(event.x_root, event.y_root)
@@ -5370,7 +5461,7 @@ class RadioApp(ctk.CTk):
         self._push_queue_undo("delete note")
         self.rq.remove_song(index)
         self._refresh_queue(keep_scroll=True)
-        self._show_toast("📝 Note line removed")
+        self._show_toast("Note line removed")
 
     def _on_queue_canvas_motion(self, event):
         pos = self._queue_pos_at(event)
@@ -5669,8 +5760,24 @@ class RadioApp(ctk.CTk):
         btn = self._preview_button()
         if btn is None:
             return
+        raw = str(text)
+        icon_name = "play"
+        if "\u23f3" in raw or "\u2026" in raw:
+            icon_name = "timer"
+        elif "\u25a0" in raw or "\u23f9" in raw:
+            icon_name = "stop"
+        clean = (raw.replace("\u25b6", "").replace("\u25a0", "")
+                    .replace("\u23f3", "").replace("\u23f9", "")
+                    .replace("\u2026", "").strip())
+        if not clean:
+            clean = "Loading" if icon_name == "timer" else "Preview"
         try:
-            btn.configure(text=text)
+            kwargs = {"text": clean}
+            img = self._icon(icon_name, 14, COLORS["text"])
+            if img is not None:
+                kwargs["image"] = img
+                kwargs["compound"] = "left"
+            btn.configure(**kwargs)
         except Exception:
             pass
 
@@ -5875,7 +5982,7 @@ class RadioApp(ctk.CTk):
                 "Cannot open this microphone for monitoring:\n\n" + str(why))
             return
         self._set_preview_button_text("  ■ MIC")
-        self._show_toast(f"🎧 Monitoring {name} on the monitor device")
+        self._show_toast(f"Monitoring {name} on the monitor device")
 
     def _start_preview(self, song, path: str) -> None:
         """Decode the file off the UI thread, then audition it on the monitor.
@@ -5946,12 +6053,12 @@ class RadioApp(ctk.CTk):
                         pass
                     self._preview_events = None
                     self._set_preview_button_text("  ▶ Preview")
-                    self._show_toast("⚠️ Nothing to preview in this item")
+                    self._show_toast("Nothing to preview in this item")
                     return
                 self._preview_session = session
                 self._preview_title = title
                 self._set_preview_button_text("  ■ Stop")
-                self._show_toast(f"🎧 Previewing '{title}' on the monitor")
+                self._show_toast(f"Previewing '{title}'on the monitor")
             elif kind == "error":
                 self._preview_pending = False
                 self._preview_events = None
@@ -5979,7 +6086,7 @@ class RadioApp(ctk.CTk):
                         + (why or "the monitor device is not available"))
                     return
                 self._set_preview_button_text("  ■ 0:00")
-                self._show_toast(f"🎧 Auditioning '{title}' on the monitor")
+                self._show_toast(f"Auditioning '{title}'on the monitor")
         audition = getattr(self, "_audition", None)
         if audition is not None and audition.running:
             if audition.kind == "stream":
@@ -5987,13 +6094,13 @@ class RadioApp(ctk.CTk):
                     # The feed stopped (or the link dropped): release the
                     # engine instead of leaving a silent render thread alive.
                     self._stop_preview(quiet=True)
-                    self._show_toast("🎧 The monitored signal ended")
+                    self._show_toast("The monitored signal ended")
                     return
                 seconds = int(audition.position)
                 self._set_preview_button_text(
-                    f"  ■ {seconds // 60}:{seconds % 60:02d}")
+                    f"{seconds // 60}:{seconds % 60:02d}")
             else:
-                # A microphone has no length: the label stays ■ MIC.
+                # A microphone has no length: the label stays  MIC.
                 self._set_preview_button_text("  ■ MIC")
         session = getattr(self, "_preview_session", None)
         if session is not None:
@@ -6006,12 +6113,12 @@ class RadioApp(ctk.CTk):
             if playing:
                 self._preview_started = True
                 self._set_preview_button_text(
-                    f"  ■ {int(seconds) // 60}:{int(seconds) % 60:02d}")
+                    f"{int(seconds) // 60}:{int(seconds) % 60:02d}")
             elif getattr(self, "_preview_started", False):
                 # The file reached its end on its own: release the session and
                 # go back to "Preview", exactly like pressing Stop would.
                 self._stop_preview(quiet=True)
-                self._show_toast("🎧 Preview finished")
+                self._show_toast("Preview finished")
                 return
         try:
             self._preview_after = self.after(150, lambda: self._poll_preview(title))
@@ -6056,7 +6163,7 @@ class RadioApp(ctk.CTk):
                 pass
         self._set_preview_button_text("  ▶ Preview")
         if not quiet and (session is not None or live):
-            self._show_toast("⏹ Preview stopped")
+            self._show_toast("Preview stopped")
 
     def _download_then_edit(self, song) -> None:
         """Fetch a YouTube item's audio, then open the editor on it.
@@ -6191,19 +6298,11 @@ class RadioApp(ctk.CTk):
         if not hasattr(self, "audio_player"):
             return
         title = song.title or "Unknown"
-        dialog = ctk.CTkToplevel(self)
-        dialog.title(f"Filters for '{title}'")
-        dialog.geometry("440x470")
-        dialog.minsize(390, 410)
-        dialog.transient(self)
-        dialog.grab_set()
-        ctk.CTkLabel(dialog, text=f"Filters for '{title}'",
-                     font=ctk.CTkFont(size=13, weight="bold")).pack(pady=(14, 2))
-        ctk.CTkLabel(dialog,
-                     text="These apply to the whole music stream (same knobs\n"
-                          "as the Mixer and Settings pages), OBS-style.",
-                     font=ctk.CTkFont(size=9), text_color=COLORS["text3"],
-                     justify="center").pack()
+        window = FreQWindow(
+            self, f"Filters for '{title}'",
+            subtitle="The whole music stream, OBS-style — same knobs as Mixer",
+            size=(440, 540), min_size=(390, 480), resizable=(True, True))
+        dialog = window.body
 
         body = ctk.CTkFrame(dialog, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=18, pady=(8, 0))
@@ -6317,17 +6416,11 @@ class RadioApp(ctk.CTk):
             except Exception:
                 pass
             self._mark_settings_dirty()
-            dialog.destroy()
+            window.close()
 
-        btnbar = ctk.CTkFrame(dialog, fg_color="transparent")
-        btnbar.pack(side="bottom", fill="x", padx=14, pady=10)
-        ctk.CTkButton(btnbar, text="Close", width=88, height=30,
-                      fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
-                      command=dialog.destroy).pack(side="right")
-        ctk.CTkButton(btnbar, text="Apply", width=96, height=30,
-                      fg_color=COLORS["green"], hover_color=COLORS["green_hover"],
-                      text_color="#000000",
-                      command=apply_changes).pack(side="right", padx=(0, 8))
+        window.add_button("Close", window.close, kind="ghost", width=88)
+        window.add_button("Apply", apply_changes, kind="success", width=96,
+                          default=True)
 
     def _on_queue_click(self, index: int, event=None) -> None:
         if event is not None and (event.state & 0x0001):  # Shift held
@@ -6375,19 +6468,19 @@ class RadioApp(ctk.CTk):
         menu = tk.Menu(self, tearoff=0, bg=COLORS["bg_card"], fg=COLORS["text"],
                        activebackground=COLORS["accent"], activeforeground="white")
         song = self.rq.queue[index] if self.rq._valid_index(index) else None
-        menu.add_command(label="▶  Play",
+        menu.add_command(label="Play",
                          command=lambda: self._on_queue_double_click(index))
-        menu.add_command(label="✏️  Rename…",
+        menu.add_command(label="Rename…",
                          command=lambda: self._rename_queue_song(index))
         menu.add_separator()
         menu.add_command(
-            label=("⚑  Clear skip flag" if getattr(song, "skip", False)
-                   else "⚑  Skip this song (temporary)"),
+            label=("Clear skip flag"if getattr(song, "skip", False)
+                   else "Skip this song (temporary)"),
             command=lambda: self._toggle_skip_flag(index))
-        menu.add_command(label="📝  Add note line below",
+        menu.add_command(label="Add note line below",
                          command=lambda: self._open_note_editor(index + 1))
         menu.add_separator()
-        menu.add_command(label="🗑  Remove",
+        menu.add_command(label="Remove",
                          command=self._remove_selected)
         try:
             menu.tk_popup(event.x_root, event.y_root)
@@ -6404,17 +6497,10 @@ class RadioApp(ctk.CTk):
         if not (0 <= index < len(self.rq.queue)):
             return
         song = self.rq.queue[index]
-        dlg = ctk.CTkToplevel(self)
-        dlg.title("✏️ Rename")
-        dlg.geometry("360x200")
-        dlg.configure(fg_color=COLORS["bg"])
-        dlg.transient(self)
-        dlg.grab_set()
-        dlg.resizable(False, False)
-
-        ctk.CTkLabel(dlg, text=f"Edit song #{index + 1}",
-                     font=ctk.CTkFont(size=14, weight="bold"),
-                     text_color=COLORS["text"]).pack(pady=(14, 6))
+        window = FreQWindow(self, "Rename", icon="edit",
+                            subtitle=f"Edit song #{index + 1}",
+                            size=(360, 280))
+        dlg = window.body
 
         ctk.CTkLabel(dlg, text="Title", text_color=COLORS["text2"],
                      font=ctk.CTkFont(size=11)).pack(anchor="w", padx=24)
@@ -6451,19 +6537,12 @@ class RadioApp(ctk.CTk):
                     self.rq.save_to_file(settings=self._collect_settings())
                 except Exception:
                     pass
-                self._show_toast(f"✏️ Renamed → {new_title[:40]}")
-            dlg.destroy()
+                self._show_toast(f"Renamed → {new_title[:40]}")
+            window.close()
 
-        btns = ctk.CTkFrame(dlg, fg_color="transparent")
-        btns.pack(pady=(0, 14))
-        ctk.CTkButton(btns, text="Save", width=100,
-                      fg_color=COLORS["accent"],
-                      command=_save_and_close).pack(side="left", padx=6)
-        ctk.CTkButton(btns, text="Cancel", width=100,
-                      fg_color="transparent", hover_color=COLORS["bg_hover"],
-                      command=dlg.destroy).pack(side="left", padx=6)
-        dlg.bind("<Return>", lambda e: _save_and_close())
-        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        window.add_button("Cancel", window.close, kind="ghost", width=100)
+        window.add_button("Save", _save_and_close, kind="primary", width=100,
+                          default=True)
 
     def _queue_selection_paint_one(self) -> None:
         """Repaint a single (possibly renamed) queue row cheaply."""
@@ -6570,13 +6649,16 @@ class RadioApp(ctk.CTk):
             self.np_title.configure(text=song.title or "Unknown")
             self.np_artist.configure(text=song.artist or "—")
             self.np_position.configure(text=f"{idx+1} / {len(self.rq.queue)}")
-            self.btn_play.configure(text="⏸" if self._playing else "▶")
+            self._set_play_icon(bool(self._playing))
+            self._refresh_playerbar_next(idx)
         else:
             self.np_title.configure(text="No song playing")
             self.np_artist.configure(text="Select a song from queue to start")
             self.np_position.configure(text="-- / --")
-            self.btn_play.configure(text="▶")
+            self._set_play_icon(False)
             try:
+                self.player_bar.set_next()
+                self.player_bar.set_times(0, 0)
                 self.np_progress.set(0)
                 self.np_time_cur.configure(text="0:00")
                 self.np_time_total.configure(text="0:00")
@@ -6585,10 +6667,59 @@ class RadioApp(ctk.CTk):
             except Exception:
                 pass
 
+    def _refresh_playerbar_next(self, idx: int) -> None:
+        """Fill the bar's Next-up block from the queue after `idx`."""
+        pb = getattr(self, "player_bar", None)
+        if pb is None:
+            return
+        try:
+            # Fresh rundown so the next song and the jingle carry the same
+            # clock stamps the queue header shows.
+            if getattr(self, "_queue_view", None):
+                self._refresh_queue_clock()
+            jingle_when = ""
+            for ev in (getattr(self, "_queue_events", None) or []):
+                if ev.get("kind") == "jingle":
+                    jingle_when = self._clock_time(ev["start"])
+                    break
+            upcoming = []
+            for j in range(idx + 1, len(self.rq.queue)):
+                song = self.rq.queue[j]
+                if self.rq.is_note(song):
+                    continue
+                upcoming.append((j, song))
+                if len(upcoming) >= 2:
+                    break
+            if not upcoming:
+                pb.set_next()
+                return
+            first_j, first = upcoming[0]
+            dur = _safe_seconds(getattr(first, "duration", 0.0))
+            title = first.title or "Unknown"
+            if dur > 0:
+                title = f"{title} ({self._fmt_dur(dur)})"
+            when = ""
+            try:
+                pos = getattr(self, "_queue_pos_by_index", {}).get(first_j)
+                times = getattr(self, "_queue_times", None) or []
+                if pos is not None and 0 <= pos < len(times):
+                    when = self._clock_time(times[pos][0])
+            except Exception:
+                when = ""
+            then_title = ""
+            if len(upcoming) > 1:
+                second = upcoming[1][1]
+                artist = getattr(second, "artist", "") or ""
+                then_title = (second.title or "Unknown") + (
+                    f" — {artist}" if artist else "")
+            pb.set_next(when, title, then_title, jingle_when)
+        except Exception:
+            pass
+
     def _play_index(self, index: int) -> None:
         """Play song at index — download YouTube audio then play"""
         if self.rq._valid_index(index) and self.rq.is_note(self.rq.queue[index]):
-            self._show_toast("📝 A note line is not a song — play the row below it")
+            self._show_toast("A note line is not a song — play the row below it")
             return
         # Going on air ends any audition still running on the monitor.
         if (getattr(self, "_preview_session", None) is not None
@@ -6605,6 +6736,8 @@ class RadioApp(ctk.CTk):
         self._anthem_was_playing = False
         self._jingle_playing = False
         self._jingle_was_playing = False
+        self._ad_playing = False
+        self._ad_was_playing = False
         # Stop current playback
         self.audio_player.stop()
         # Music is the live mixer source again (ads/jingle/anthem are done —
@@ -6644,7 +6777,7 @@ class RadioApp(ctk.CTk):
         if song.source == "youtube" and song.url:
             self.np_time_total.configure(text=song.duration_str)
             self._download_mode = True
-            self.np_status.configure(text="📥 Downloading... 0%", text_color=COLORS["orange"])
+            self.np_status.configure(text="Downloading... 0%", text_color=COLORS["orange"])
             self.btn_play.configure(state="disabled")
             # Consume saved playback position for YouTube
             yt_start = self._saved_playback_position
@@ -6691,14 +6824,14 @@ class RadioApp(ctk.CTk):
             if cached and os.path.isfile(cached):
                 self.np_time_total.configure(text=song.duration_str)
                 self.np_status.configure(
-                    text="⚠ original missing — playing cached copy",
+                    text="original missing — playing cached copy",
                     text_color=COLORS["orange"])
                 self._play_cached_fallback(song, index, cached)
             else:
                 # File gone and no cache — skip to the next track, but cap the
                 # cascade so an all-missing queue cannot loop forever.
                 self.np_status.configure(
-                    text=f"❌ File not found: {os.path.basename(song.file_path or '')} — skipped",
+                    text=f"File not found: {os.path.basename(song.file_path or '')} — skipped",
                     text_color=COLORS["red"])
                 # As-run: an item that never reached the output is recorded
                 # as missing — the gap in the log is evidence too.
@@ -6719,7 +6852,7 @@ class RadioApp(ctk.CTk):
                     self._refresh_queue_markers()
                     self._update_now_playing()
                     self.np_status.configure(
-                        text="❌ No playable tracks — all files missing",
+                        text="No playable tracks — all files missing",
                         text_color=COLORS["red"])
 
     def _play_stream_song(self, song, index: int) -> None:
@@ -6730,7 +6863,7 @@ class RadioApp(ctk.CTk):
         probe that finishes after the operator moved on is dropped.
         """
         self.np_time_total.configure(text="LIVE")
-        self.np_status.configure(text="📡 Connecting…",
+        self.np_status.configure(text="Connecting…",
                                 text_color=COLORS["orange"])
         # Live audio has no envelope to draw, and no file to read one from.
         self.waveform.set_waveform([])
@@ -6779,7 +6912,7 @@ class RadioApp(ctk.CTk):
         """A stream item whose link produced no audio."""
         if not self._stream_still_current(index):
             return
-        message = f"❌ Stream failed: {detail}"
+        message = f"Stream failed: {detail}"
         self.np_status.configure(text=message[:120], text_color=COLORS["red"])
         self._asrun_end_active("missing", kind="stream")
         self._playing = False
@@ -6794,7 +6927,7 @@ class RadioApp(ctk.CTk):
         if not started:
             self._stream_failed(index, "could not open the audio output")
             return
-        self.np_status.configure(text=f"📡 Live stream · {detail}",
+        self.np_status.configure(text=f"Live stream · {detail}",
                                 text_color=COLORS["green"])
         if streamer.is_streaming:
             # No file to forward — the broadcast keeps its own pull and only
@@ -6907,15 +7040,15 @@ class RadioApp(ctk.CTk):
                 time.sleep(0.35)
         if opened > 0:
             self.np_status.configure(
-                text=f"🎙 Microphone LIVE ×{opened}"
-                if opened > 1 else "🎙 Microphone LIVE",
+                text=f"Microphone LIVE ×{opened}"
+                if opened > 1 else "Microphone LIVE",
                 text_color=COLORS["green"])
             return
         logging.getLogger("freq.gui").warning(
             "live mic path unavailable (opened=0) - falling back to record-then-play")
         output_path = str(Path(tempfile.gettempdir()) / f"freq_mic_{uuid.uuid4().hex}.wav")
         self._download_mode = True
-        self.np_status.configure(text="🎙 Recording microphone...", text_color=COLORS["orange"])
+        self.np_status.configure(text="Recording microphone...", text_color=COLORS["orange"])
         self.btn_play.configure(state="disabled")
 
         def _record() -> None:
@@ -6936,10 +7069,10 @@ class RadioApp(ctk.CTk):
                         pass
                     return
                 if not ok:
-                    self.np_status.configure(text="❌ Microphone recording failed", text_color=COLORS["red"])
+                    self.np_status.configure(text="Microphone recording failed", text_color=COLORS["red"])
                     self._step_queue()
                     return
-                self.np_status.configure(text="🎙 Playing microphone segment...", text_color=COLORS["orange"])
+                self.np_status.configure(text="Playing microphone segment...", text_color=COLORS["orange"])
                 def _mic_finished() -> None:
                     try:
                         os.remove(output_path)
@@ -6952,7 +7085,7 @@ class RadioApp(ctk.CTk):
                     duration=duration,
                     on_finish=_mic_finished,
                 ):
-                    self.np_status.configure(text="❌ Cannot play microphone recording", text_color=COLORS["red"])
+                    self.np_status.configure(text="Cannot play microphone recording", text_color=COLORS["red"])
                     try:
                         os.remove(output_path)
                     except OSError:
@@ -7018,13 +7151,13 @@ class RadioApp(ctk.CTk):
         except Exception:
             logging.getLogger("freq.gui").exception("stop at note failed")
         try:
-            self.np_status.configure(text=f"⏸ Stopped at note — {text}",
+            self.np_status.configure(text=f"Stopped at note — {text}",
                                      text_color=COLORS["orange"])
         except Exception:
             pass
         self._refresh_queue_markers()
         self._update_now_playing()
-        self._show_toast(f"⏸ Stopped at the note line: {text}")
+        self._show_toast(f"Stopped at the note line: {text}")
         logging.getLogger("freq.gui").info("rundown stopped at note %r", text)
 
     def _on_track_finished(self) -> None:
@@ -7102,7 +7235,7 @@ class RadioApp(ctk.CTk):
                                     if force_break else
                                     f"automatic ad break (every "
                                     f"{self.commercial.interval} songs)"))
-                        self.np_status.configure(text="📢 Playing Ad...", text_color=COLORS["orange"])
+                        self.np_status.configure(text="Playing Ad...", text_color=COLORS["orange"])
                         return
                     # Ad failed — reset and fall through to the next song.
                     self._active_source_channel = "music"
@@ -7135,7 +7268,7 @@ class RadioApp(ctk.CTk):
                                     if force_break else
                                     f"automatic jingle (every "
                                     f"{self.jingle.interval} songs)"))
-                        self.np_status.configure(text="🎵 Jingle...", text_color=COLORS["purple"])
+                        self.np_status.configure(text="Jingle...", text_color=COLORS["purple"])
                         return
                     # Jingle failed — reset and fall through to the next song.
                     self._active_source_channel = "music"
@@ -7165,7 +7298,7 @@ class RadioApp(ctk.CTk):
         except Exception:
             logging.getLogger("freq.gui").exception("stop after end mode failed")
         try:
-            self.np_status.configure(text="⏹ Stopped — end of this song",
+            self.np_status.configure(text="Stopped — end of this song",
                                      text_color=COLORS["text3"])
         except Exception:
             pass
@@ -7284,7 +7417,7 @@ class RadioApp(ctk.CTk):
             pass
         if hasattr(self, "_show_toast"):
             try:
-                self._show_toast("⚠️ The selected speaker was unplugged — moved to the system default")
+                self._show_toast("The selected speaker was unplugged — moved to the system default")
             except Exception:
                 pass
 
@@ -7296,10 +7429,10 @@ class RadioApp(ctk.CTk):
             self._wasapi_device = None
             if self.audio_player.engine == "wasapi":
                 self.audio_player.reopen_output(None)
-                self._show_toast("🔊 Output: system default (FreQ-only)")
+                self._show_toast("Output: system default (FreQ-only)")
             elif self.audio_mgr.restore_default():
                 self.audio_player.reopen_output()
-                self._show_toast("🔊 Output: system default")
+                self._show_toast("Output: system default")
             else:
                 self._open_sound_settings()
             return
@@ -7311,17 +7444,17 @@ class RadioApp(ctk.CTk):
                 # even on Windows builds that cannot switch defaults).
                 if d.endpoint_id and self.audio_player.move_to_endpoint(d.endpoint_id):
                     self._wasapi_device = d.endpoint_id
-                    self._show_toast(f"🔊 Output: {d.name[:40]} (FreQ-only)")
+                    self._show_toast(f"Output: {d.name[:40]} (FreQ-only)")
                     break
                 switched = (self.audio_mgr.switch_to_endpoint(d.endpoint_id)
                             if d.endpoint_id else self.audio_mgr.set_device(d.id))
                 if switched:
                     self.audio_player.reopen_output()
-                    self._show_toast(f"🔊 Output: {d.name[:40]}")
+                    self._show_toast(f"Output: {d.name[:40]}")
                 else:
                     # Some Windows builds (trimmed images) lack the PolicyConfig
                     # class entirely — send the user to the Settings page.
-                    self._show_toast("⚠️ This Windows build cannot switch the default speaker — Settings was opened")
+                    self._show_toast("This Windows build cannot switch the default speaker — Settings was opened")
                     self._open_sound_settings()
                 break
 
@@ -7370,10 +7503,10 @@ class RadioApp(ctk.CTk):
             ok = self._dual_output.start(endpoint, vol)
         if ok:
             self.dual_var.set(choice)
-            self._show_toast(f"🙌 Dual Output → {choice[:32]} (mirror)")
+            self._show_toast(f"Dual Output → {choice[:32]} (mirror)")
         else:
             self.dual_var.set("Off")
-            self._show_toast(f"⚠️ Dual Output failed: {self._dual_output.stats().get('error', 'unknown')[:60]}")
+            self._show_toast(f"Dual Output failed: {self._dual_output.stats().get('error', 'unknown')[:60]}")
 
     def _dual_endpoint_for(self, label: str) -> Optional[str]:
         """Map the dual dropdown label to a WASAPI endpoint id."""
@@ -7457,12 +7590,12 @@ class RadioApp(ctk.CTk):
         self._apply_mixer_volumes()
         # Update mute icon based on volume
         if value == 0:
-            self.btn_mute.configure(text="🔇")
+            self._set_mute_icon("volume_off")
             self._muted = True
         else:
             self._muted = False
             self._saved_vol = value
-            self.btn_mute.configure(text="🔊")
+            self._set_mute_icon("volume")
 
     def _toggle_mute(self) -> None:
         """Mute/Unmute toggle"""
@@ -7472,7 +7605,7 @@ class RadioApp(ctk.CTk):
             self.volume_slider.set(self._saved_vol)
             self.audio_player.volume = self._saved_vol / 100.0
             self.volume_label.configure(text=f"{int(self._saved_vol)}%")
-            self.btn_mute.configure(text="🔊")
+            self._set_mute_icon("volume")
         else:
             # Mute — save current volume then set to 0
             self._saved_vol = self.volume_var.get()
@@ -7480,7 +7613,7 @@ class RadioApp(ctk.CTk):
             self.volume_slider.set(0)
             self.audio_player.volume = 0.0
             self.volume_label.configure(text="0%")
-            self.btn_mute.configure(text="🔇")
+            self._set_mute_icon("volume_off")
 
     # ═══════════════════════════════════════
     # View Toggle
@@ -7536,7 +7669,7 @@ class RadioApp(ctk.CTk):
                 eta = self._download_stall_seconds()
                 suffix = (f" · ready ~{self._clock_time(time.time() + eta)}"
                           if eta > 0 else "")
-                self.np_status.configure(text=f"📥 Downloading... {pct:.0f}%{suffix}",
+                self.np_status.configure(text=f"Downloading... {pct:.0f}%{suffix}",
                                           text_color=COLORS["orange"])
                 self.np_progress.set(pct)
                 self.np_time_cur.configure(text=f"{pct:.0f}%")
@@ -7558,7 +7691,7 @@ class RadioApp(ctk.CTk):
                         getattr(song, "duration", 0.0))
                 except Exception:
                     self._convert_song_secs = 0.0
-                self.np_status.configure(text="🔄 Converting... (queue waits)",
+                self.np_status.configure(text="Converting... (queue waits)",
                                           text_color=COLORS["purple"])
                 self.np_progress.set(100)
                 self._maybe_refresh_download_plan()
@@ -7567,7 +7700,7 @@ class RadioApp(ctk.CTk):
                 self._download_mode = False
                 self._dl_state = {}
                 self._maybe_refresh_download_plan()
-                self.np_status.configure(text="⚡ Loaded from cache!", text_color=COLORS["green"])
+                self.np_status.configure(text="Loaded from cache!", text_color=COLORS["green"])
                 self.btn_play.configure(state="normal")
                 self.np_progress.set(100)
                 song = self.rq.queue[self.rq.current_index] if self.rq.current_index >= 0 else None
@@ -7613,7 +7746,7 @@ class RadioApp(ctk.CTk):
                 self._download_mode = False
                 self._dl_state = {}      # a dead transfer waits for nobody
                 self._maybe_refresh_download_plan()
-                self.np_status.configure(text="❌ Download failed — skipping",
+                self.np_status.configure(text="Download failed — skipping",
                                           text_color=COLORS["red"])
                 self.btn_play.configure(state="normal")
                 self.np_progress.set(0)
@@ -7659,7 +7792,7 @@ class RadioApp(ctk.CTk):
             single = YouTubeManager.video_url_from(url)
             if single and YouTubeManager.is_mix_playlist(url):
                 url = single
-                mix_note = "🎧 YouTube Mix — added the video itself"
+                mix_note = "YouTube Mix — added the video itself"
             else:
                 # Auto-route to the playlist flow (watch?v=..&list=PL.. supported)
                 self.yt_playlist_entry.delete(0, "end")
@@ -7667,7 +7800,7 @@ class RadioApp(ctk.CTk):
                 self._add_youtube_playlist()
                 return
 
-        self.btn_yt_add.configure(state="disabled", text="⏳ Loading...")
+        self.btn_yt_add.configure(state="disabled", text="Loading...")
 
         def _worker():
             try:
@@ -7681,12 +7814,12 @@ class RadioApp(ctk.CTk):
             except Exception as e:
                 self.after(0, lambda: messagebox.showerror("Error", str(e)))
             finally:
-                self.after(0, lambda: self.btn_yt_add.configure(state="normal", text="➕ Add Video"))
+                self.after(0, lambda: self.btn_yt_add.configure(state="normal", text="Add Video"))
 
         threading.Thread(target=_worker, daemon=True).start()
 
     def _on_random_insert_toggle(self) -> None:
-        """Mirror the 🎲 switch into the plain flag the add paths read."""
+        """Mirror the  switch into the plain flag the add paths read."""
         try:
             self._queue_random_insert = bool(self._random_insert_var.get())
         except Exception:
@@ -7778,13 +7911,13 @@ class RadioApp(ctk.CTk):
         self.stream_name_entry.delete(0, "end")
         self._refresh_queue()
         self._update_now_playing()
-        self._show_toast(f"📡 Live stream added (#{slot + 1})")
+        self._show_toast(f"Live stream added (#{slot + 1})")
 
     def _add_to_queue(self, song: Song) -> int:
         """Add one song the way the Add tab is currently set up, and say where.
 
         Every add path (YouTube video, playlist batch, file, drag-and-drop,
-        library, manual form) funnels through here, so the 🎲 switch means
+        library, manual form) funnels through here, so the  switch means
         exactly the same thing wherever the song came from. Returns the slot
         the song landed in.
         """
@@ -7812,7 +7945,7 @@ class RadioApp(ctk.CTk):
             messagebox.showerror("Error", "yt-dlp not installed")
             return
 
-        self.btn_yt_playlist.configure(state="disabled", text="⏳ Counting songs...")
+        self.btn_yt_playlist.configure(state="disabled", text="Counting songs...")
 
         def _count_worker():
             """Step 1: Fast count (no detail fetch)."""
@@ -7829,7 +7962,7 @@ class RadioApp(ctk.CTk):
                             self.after(0, lambda s=song: self._on_yt_added(s))
                             self.after(0, lambda: self.yt_playlist_entry.delete(0, "end"))
                             self.after(0, lambda: self._show_toast(
-                                "🎧 This playlist can't be listed (YouTube Mix) "
+                                "This playlist can't be listed (YouTube Mix) "
                                 "— added the video itself", duration=5000))
                             return
                     self.after(0, lambda: messagebox.showerror(
@@ -7847,8 +7980,7 @@ class RadioApp(ctk.CTk):
             except Exception as e:
                 self.after(0, lambda: messagebox.showerror("Error", str(e)))
             finally:
-                self.after(0, lambda: self.btn_yt_playlist.configure(
-                    state="normal", text="📋 Add Playlist"))
+                self.after(0, lambda:                 self.btn_yt_playlist.configure(state="normal", text="Add Playlist"))
 
         threading.Thread(target=_count_worker, daemon=True).start()
 
@@ -7867,7 +7999,7 @@ class RadioApp(ctk.CTk):
             self.wait_window(dialog)
             result = dialog.result
             if result is None:
-                self.btn_yt_playlist.configure(state="normal", text="📋 Add Playlist")
+                self.btn_yt_playlist.configure(state="normal", text="Add Playlist")
                 return
             elif result == "all":
                 start, end = 1, total
@@ -7882,13 +8014,13 @@ class RadioApp(ctk.CTk):
         count = end - start + 1
         self.btn_yt_playlist.configure(
             state="disabled",
-            text=f"⏳ Loading {count} song{'s' if count != 1 else ''}...")
+            text=f"Loading {count} song{'s'if count != 1 else ''}...")
 
         def _fetch_worker():
             try:
                 songs = YouTubeManager.extract_playlist_range(entries, start, end)
                 if songs:
-                    # ⚠️ worker thread: only queue state and the plain 🎲 flag
+                    #  worker thread: only queue state and the plain  flag
                     # are touched here, never a Tk widget.
                     for s in songs:
                         self._add_to_queue(s)
@@ -7898,8 +8030,7 @@ class RadioApp(ctk.CTk):
                 traceback.print_exc()
                 self.after(0, lambda: messagebox.showerror("Error", str(e)))
             finally:
-                self.after(0, lambda: self.btn_yt_playlist.configure(
-                    state="normal", text="📋 Add Playlist"))
+                self.after(0, lambda:                 self.btn_yt_playlist.configure(state="normal", text="Add Playlist"))
 
         threading.Thread(target=_fetch_worker, daemon=True).start()
 
@@ -7911,7 +8042,7 @@ class RadioApp(ctk.CTk):
         # Show notification
         total = len(self.rq.queue)
         where = ("  \U0001f3b2 scattered" if self._queue_random_insert_on() else "")
-        self._show_toast(f"✅ Added {count} song{'s' if count != 1 else ''} from playlist{where}  (Queue: {total} songs)", duration=4000)
+        self._show_toast(f"Added {count} song{'s'if count != 1 else ''} from playlist{where}  (Queue: {total} songs)", duration=4000)
         # Auto-cache all YouTube songs in background
         for s in self.rq.queue:
             if s.source == "youtube" and s.url:
@@ -7956,7 +8087,7 @@ class RadioApp(ctk.CTk):
         """Queue one or MANY local audio files picked in the file dialog.
 
         Ctrl/Shift-click in the dialog picks several at once; every file goes
-        through ``_add_to_queue``, so the 🎲 switch scatters them exactly like
+        through ``_add_to_queue``, so the  switch scatters them exactly like
         any other add path. Nothing is written to disk.
         """
         from pathlib import Path
@@ -7997,20 +8128,20 @@ class RadioApp(ctk.CTk):
             return
 
         if len(added) == 1:
-            self.file_label.configure(text=f"✅ {added[0]}")
+            self.file_label.configure(text=f"{added[0]}")
         else:
             self.file_label.configure(
-                text=f"✅ {len(added)} files: {added[0]} +{len(added) - 1}")
+                text=f"{len(added)} files: {added[0]} +{len(added) - 1}")
         self._refresh_queue()
         self._refresh_library()
 
         total = len(self.rq.queue)
         where = ("  \U0001f3b2 scattered" if self._queue_random_insert_on() else "")
         if len(added) == 1:
-            self._show_toast(f"✅ Added: {added[0]}{where}  "
+            self._show_toast(f"Added: {added[0]}{where}  "
                              f"(Queue: {total} songs)", duration=3000)
         else:
-            self._show_toast(f"✅ Added {len(added)} files{where}  "
+            self._show_toast(f"Added {len(added)} files{where}  "
                              f"(Queue: {total} songs)", duration=4000)
 
     def _insert_song(self) -> None:
@@ -8191,20 +8322,20 @@ class RadioApp(ctk.CTk):
         return True
 
     def _queue_jump_to_playing(self):
-        """Ctrl+J / the 🎯 button: select and reveal the song on air."""
+        """Ctrl+J / the  button: select and reveal the song on air."""
         view = getattr(self, "_queue_view", [])
         if not view:
-            self._show_toast("🎯 The queue is empty")
+            self._show_toast("The queue is empty")
             return "break"
         index = getattr(self.rq, "current_index", None)
         if index is None or index < 0 or index >= len(self.rq.queue):
-            self._show_toast("🎯 Nothing is playing right now")
+            self._show_toast("Nothing is playing right now")
             return "break"
         if index not in self._queue_pos_by_index:
-            self._show_toast("🎯 The playing song is hidden by the search filter")
+            self._show_toast("The playing song is hidden by the search filter")
             return "break"
         self._queue_select_index(index)
-        self._show_toast(f"🎯 #{index + 1} — the song on air")
+        self._show_toast(f"#{index + 1} — the song on air")
         return "break"
 
     def _update_queue_selection_paint(self) -> None:
@@ -8284,8 +8415,9 @@ class RadioApp(ctk.CTk):
             songs = [s for s in songs if ql in s.title.lower() or ql in s.artist.lower()]
 
         if not songs:
-            ctk.CTkLabel(self.library_frame, text="📚 No songs in library",
-                          font=ctk.CTkFont(size=11),
+            ctk.CTkLabel(self.library_frame, text="No songs in library",
+                          image=self._icon("book", 14, COLORS["text3"]),
+                          compound="left", font=ctk.CTkFont(size=11),
                           text_color=COLORS["text3"]).pack(pady=20)
             return
 
@@ -8316,9 +8448,9 @@ class RadioApp(ctk.CTk):
         inner = ctk.CTkFrame(item, fg_color=COLORS["bg_hover"])
         inner.pack(fill="both", expand=True, padx=6, pady=0)
 
-        icon = "🔗" if song.source == "youtube" else "🎵"
-        ctk.CTkLabel(inner, text=icon, width=20,
-                      font=ctk.CTkFont(size=10),
+        icon_name = "link" if song.source == "youtube" else "music_note"
+        ctk.CTkLabel(inner, text="", image=self._icon(icon_name, 12, COLORS["text"]),
+                      width=20, font=ctk.CTkFont(size=10),
                       text_color=COLORS["text"]).pack(side="left", pady=8)
 
         info = ctk.CTkFrame(inner, fg_color=COLORS["bg_hover"])
@@ -8334,7 +8466,8 @@ class RadioApp(ctk.CTk):
                       text_color=COLORS["text3"], anchor="e").pack(side="right", pady=8)
 
         s = song
-        ctk.CTkButton(inner, text="➕", width=28, height=24,
+        ctk.CTkButton(inner, text="", image=self._icon("plus", 12, "#000000"),
+                       width=28, height=24,
                        fg_color=COLORS["green"], text_color="#000",
                        hover_color=COLORS["green_hover"],
                        font=ctk.CTkFont(size=10),
@@ -8345,7 +8478,7 @@ class RadioApp(ctk.CTk):
         self._refresh_library(query)
 
     def _add_from_library(self, song: Song) -> None:
-        """➕ in the library: goes through the Add tab's 🎲 setting too."""
+        """in the library: goes through the Add tab's  setting too."""
         self._add_to_queue(song)             # same song object → same id
         self._refresh_queue()
 
@@ -8357,8 +8490,9 @@ class RadioApp(ctk.CTk):
             w.destroy()
 
         if not self.rq.presets:
-            ctk.CTkLabel(self.preset_frame, text="📂 No presets yet",
-                          font=ctk.CTkFont(size=11),
+            ctk.CTkLabel(self.preset_frame, text="No presets yet",
+                          image=self._icon("folder", 14, COLORS["text3"]),
+                          compound="left", font=ctk.CTkFont(size=11),
                           text_color=COLORS["text3"]).pack(pady=20)
             return
 
@@ -8369,14 +8503,16 @@ class RadioApp(ctk.CTk):
             inner = ctk.CTkFrame(item, fg_color=COLORS["bg_hover"])
             inner.pack(fill="x", padx=10, pady=8)
 
-            ctk.CTkLabel(inner, text=f"📂 {name}",
+            ctk.CTkLabel(inner, text=name, image=self._icon("folder", 12, COLORS["text"]),
+                          compound="left",
                           font=ctk.CTkFont(size=12, weight="bold"),
                           text_color=COLORS["text"], anchor="w").pack(side="left")
             ctk.CTkLabel(inner, text=f"{len(ids)} songs",
                           font=ctk.CTkFont(size=10),
                           text_color=COLORS["text3"], anchor="w").pack(side="left", padx=8)
 
-            ctk.CTkButton(inner, text="📥", width=30, height=26,
+            ctk.CTkButton(inner, text="", image=self._icon("download", 12, "#ffffff"),
+                           width=30, height=26,
                            fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"],
                            command=lambda n=name: self._load_preset(n)).pack(side="right")
 
@@ -8403,8 +8539,9 @@ class RadioApp(ctk.CTk):
             w.destroy()
 
         if not self.rq.history:
-            ctk.CTkLabel(self.history_frame, text="📜 No history yet",
-                          font=ctk.CTkFont(size=11),
+            ctk.CTkLabel(self.history_frame, text="No history yet",
+                          image=self._icon("history", 14, COLORS["text3"]),
+                          compound="left", font=ctk.CTkFont(size=11),
                           text_color=COLORS["text3"]).pack(pady=20)
             return
 
@@ -8416,8 +8553,9 @@ class RadioApp(ctk.CTk):
             ctk.CTkLabel(inner, text=f"{i}.", width=30, anchor="w",
                           font=ctk.CTkFont(size=10),
                           text_color=COLORS["text3"]).pack(side="left", pady=6)
-            icon = "🔗" if song.source == "youtube" else "🎵"
-            ctk.CTkLabel(inner, text=f"{icon} {song.title}",
+            icon_name = "link" if song.source == "youtube" else "music_note"
+            ctk.CTkLabel(inner, text=song.title,
+                          image=self._icon(icon_name, 12, COLORS["text"]), compound="left",
                           font=ctk.CTkFont(size=11),
                           text_color=COLORS["text"], anchor="w").pack(side="left", fill="x", expand=True, pady=6)
 
@@ -8430,15 +8568,40 @@ class RadioApp(ctk.CTk):
     def _toggle_shuffle(self) -> None:
         self.rq.modes.toggle_shuffle()
         on = self.rq.modes.shuffle
-        self.btn_shuffle.configure(fg_color=COLORS["accent"] if on else "transparent",
-                                   text_color="#fff" if on else COLORS["text"])
+        pb = getattr(self, "player_bar", None)
+        if pb is not None:
+            pb.set_mode("shuffle", on)
+        else:
+            self.btn_shuffle.configure(fg_color=COLORS["accent"] if on else "transparent",
+                                       text_color="#fff" if on else COLORS["text"])
 
     def _toggle_repeat(self) -> None:
         mode = self.rq.modes.toggle_repeat()
-        icons = {RepeatMode.OFF: "\U0001f501", RepeatMode.REPEAT_ALL: "\U0001f501", RepeatMode.REPEAT_ONE: "\U0001f502"}
+        pb = getattr(self, "player_bar", None)
+        if pb is not None:
+            pb.set_mode("repeat", mode != RepeatMode.OFF)
+            btn = pb.btn_repeat
+            try:
+                btn.configure(text="Repeat 1" if mode == RepeatMode.REPEAT_ONE else "Repeat",
+                              border_color=(COLORS["green"] if mode == RepeatMode.REPEAT_ONE
+                                            else COLORS["accent"] if mode == RepeatMode.REPEAT_ALL
+                                            else COLORS["border"]))
+            except Exception:
+                pass
+            return
+        icon_names = {RepeatMode.OFF: "repeat", RepeatMode.REPEAT_ALL: "repeat",
+                      RepeatMode.REPEAT_ONE: "repeat_one"}
         colors = {RepeatMode.OFF: "transparent", RepeatMode.REPEAT_ALL: COLORS["accent"], RepeatMode.REPEAT_ONE: COLORS["green"]}
-        self.btn_repeat.configure(text=icons[mode], fg_color=colors[mode],
-                                  text_color="#fff" if mode != RepeatMode.OFF else COLORS["text"])
+        if mode != RepeatMode.OFF:
+            img = self._icon(icon_names[mode], 16, "#ffffff")
+            kwargs = {"fg_color": colors[mode], "text_color": "#fff"}
+        else:
+            img = self._icon(icon_names[mode], 16, COLORS["text"])
+            kwargs = {"fg_color": colors[mode], "text_color": COLORS["text"]}
+        if img is not None:
+            kwargs["image"] = img
+            kwargs["text"] = ""
+        self.btn_repeat.configure(**kwargs)
 
     def _toggle_crossfade(self) -> None:
         self.crossfade.enabled = not self.crossfade.enabled
@@ -8446,8 +8609,12 @@ class RadioApp(ctk.CTk):
         self.audio_player.crossfade_duration = max(1.0, self.crossfade.duration or 4.0)
         if not self.crossfade.enabled:
             self.audio_player.clear_next_track()
-        self.btn_crossfade.configure(fg_color=COLORS["accent"] if self.crossfade.enabled else "transparent",
-                                     text_color="#fff" if self.crossfade.enabled else COLORS["text"])
+        pb = getattr(self, "player_bar", None)
+        if pb is not None:
+            pb.set_mode("crossfade", bool(self.crossfade.enabled))
+        else:
+            self.btn_crossfade.configure(fg_color=COLORS["accent"] if self.crossfade.enabled else "transparent",
+                                         text_color="#fff" if self.crossfade.enabled else COLORS["text"])
         if hasattr(self, "_toast"):
             try:
                 self._toast("Crossfade ON — songs blend seamlessly" if self.crossfade.enabled
@@ -8461,8 +8628,12 @@ class RadioApp(ctk.CTk):
             self.audio_player.set_auto_gain(self._auto_gain_enabled, self._auto_gain_target)
         except Exception:
             pass
-        self.btn_auto_gain.configure(fg_color=COLORS["accent"] if self._auto_gain_enabled else "transparent",
-                                     text_color="#fff" if self._auto_gain_enabled else COLORS["text"])
+        pb = getattr(self, "player_bar", None)
+        if pb is not None:
+            pb.set_mode("auto_gain", bool(self._auto_gain_enabled))
+        else:
+            self.btn_auto_gain.configure(fg_color=COLORS["accent"] if self._auto_gain_enabled else "transparent",
+                                         text_color="#fff" if self._auto_gain_enabled else COLORS["text"])
         if hasattr(self, "_toast"):
             try:
                 self._toast("Auto-Gain ON — every track plays at the same loudness"
@@ -8530,7 +8701,7 @@ class RadioApp(ctk.CTk):
                 return
             self._queue_crossfade(song, nxt_index)
         except Exception as e:
-            print(f"  ⚠️  Crossfade arm failed: {e}")
+            print(f"Crossfade arm failed: {e}")
 
     def _advance_crossfaded(self, b_offset: float = 0.0, index: int = -1) -> None:
         """Called by the player the instant the crossfade mix becomes audible.
@@ -8568,38 +8739,42 @@ class RadioApp(ctk.CTk):
                         streamer.on_track_change(current.title, current.artist, current.file_path)
                     self.after(100, lambda fp=current.file_path: self._load_waveform(fp))
             except Exception as e:
-                print(f"  ⚠️  Crossfade UI handoff failed: {e}")
+                print(f"Crossfade UI handoff failed: {e}")
         self.after(0, _apply)
 
     def _toggle_auto_cue(self) -> None:
         self._auto_cue = not getattr(self, "_auto_cue", False)
         self.audio_player.auto_cue = self._auto_cue
-        self.btn_auto_cue.configure(
-            fg_color=COLORS["accent"] if self._auto_cue else "transparent",
-            text_color="#fff" if self._auto_cue else COLORS["text"],
-        )
+        pb = getattr(self, "player_bar", None)
+        if pb is not None:
+            pb.set_mode("auto_cue", bool(self._auto_cue))
+        else:
+            self.btn_auto_cue.configure(
+                fg_color=COLORS["accent"] if self._auto_cue else "transparent",
+                text_color="#fff" if self._auto_cue else COLORS["text"],
+            )
         if self._auto_cue:
-            self._show_toast("⏱ Auto-cue on — silence at the start of each song is skipped")
+            self._show_toast("Auto-cue on — silence at the start of each song is skipped")
 
     # ═════════════════════════════════════════
     # Visualizer
     # ═════════════════════════════════════════
     def _toggle_visualizer(self) -> None:
-        """Toggle the audio visualizer display."""
+        """Toggle the audio visualizer overlay on the player bar."""
         if self.visualizer is None:
             self.visualizer = VisualizerWidget(
-                self.np_bar, width=400, height=100, bar_count=32,
+                self.np_bar, width=360, height=70, bar_count=32,
                 theme=COLORS
             )
-            self.visualizer.pack(side="left", padx=10, pady=5)
+            self.visualizer.canvas.place(relx=0.5, y=26, anchor="n")
             self.visualizer.start()
             self.after(50, self._update_visualizer)
         else:
             if self.visualizer.canvas.winfo_viewable():
                 self.visualizer.stop()
-                self.visualizer.canvas.pack_forget()
+                self.visualizer.canvas.place_forget()
             else:
-                self.visualizer.canvas.pack(side="left", padx=10, pady=5)
+                self.visualizer.canvas.place(relx=0.5, y=26, anchor="n")
                 self.visualizer.start()
                 self.after(50, self._update_visualizer)
 
@@ -8620,30 +8795,24 @@ class RadioApp(ctk.CTk):
         if self._remote_running:
             self.remote_control.stop()
             self._remote_running = False
-            self._show_toast("🛑 Remote Control stopped")
+            self._show_toast("Remote Control stopped")
         else:
             url = self.remote_control.start()
             self._remote_running = True
-            self._show_toast(f"🌐 Remote Control: {url}")
+            # The same server also serves the studio screen for any browser on
+            # the LAN, so say where it is the moment it is started.
+            self._show_toast(f"Remote: {url}  ·  Studio screen: {url}/studio")
 
     # ═════════════════════════════════════════
     # Scheduler UI
     # ═════════════════════════════════════════
     def _show_scheduler_dialog(self) -> None:
         """Show the scheduler dialog."""
-        dialog = ctk.CTkToplevel(self)
-        dialog.title("⏰ Scheduler")
-        dialog.geometry("500x400")
-        dialog.configure(fg_color=COLORS["bg"])
-        dialog.transient(self)
-        dialog.grab_set()
-
-        # Header
-        header = ctk.CTkFrame(dialog, fg_color=COLORS["accent"], height=60)
-        header.pack(fill="x")
-        header.pack_propagate(False)
-        ctk.CTkLabel(header, text="⏰  Scheduler", font=ctk.CTkFont(size=20, weight="bold"),
-                     text_color="#ffffff").pack(pady=15)
+        window = FreQWindow(
+            self, "Scheduler", icon="clock",
+            subtitle="Timed events — jingles, breaks and playlist actions",
+            size=(500, 470), resizable=(True, True))
+        dialog = window.body
 
         # Quick add
         add_frame = ctk.CTkFrame(dialog, fg_color="transparent")
@@ -8664,10 +8833,11 @@ class RadioApp(ctk.CTk):
             event = self.scheduler.create_quick_event(
                 ScheduleAction.PLAY_JINGLE, mins
             )
-            self._show_toast(f"⏰ Event scheduled in {mins} min")
-            dialog.destroy()
+            self._show_toast(f"Event scheduled in {mins} min")
+            window.close()
 
-        ctk.CTkButton(row, text="➕ Add", command=add_quick).pack(side="right")
+        ctk.CTkButton(row, text="Add", image=self._icon("plus", 12, COLORS["text"]),
+                      compound="left", command=add_quick).pack(side="right")
 
         # Event list
         events_frame = ctk.CTkScrollableFrame(dialog, fg_color="transparent")
@@ -8685,6 +8855,8 @@ class RadioApp(ctk.CTk):
             ctk.CTkLabel(events_frame, text="No scheduled events",
                          text_color=COLORS["text3"]).pack(pady=20)
 
+        window.add_button("Close", window.close, kind="ghost", width=88)
+
         # Start scheduler
         self.scheduler.start()
 
@@ -8692,8 +8864,109 @@ class RadioApp(ctk.CTk):
         global COLORS
         COLORS = self.theme_mgr.toggle()
         self._apply_theme()
-        icon = "\u2600\ufe0f" if self.theme_mgr.is_dark else "\U0001f319"
-        self.btn_theme.configure(text=icon)
+
+    # ═════════════════════════════════════════
+    # Tools dropdown + dangerous-action confirm
+    # ═════════════════════════════════════════
+    # Actions that cut whatever is on air. They never run straight from a
+    # click: the item arms, then Ctrl+<its key> confirms.
+    _DANGER_ACTIONS = {
+        "anthem": ("National Anthem", "anthem_confirm", "_play_anthem_manual"),
+        "jingle": ("Jingle", "jingle_confirm", "_play_jingle_manual"),
+        "ad": ("Ad break", "ad_confirm", "_play_ad_break_manual"),
+    }
+    _DANGER_WINDOW_SECS = 8.0
+
+    def _menu_photo(self, icon_name: str, size: int = 14):
+        """A plain PhotoImage for a tk.Menu row (menu cannot use CTkImage)."""
+        try:
+            from PIL import ImageTk
+            from icons import get_pil_icon
+            pil = get_pil_icon(icon_name, size, COLORS["text"])
+            if pil is None:
+                return None
+            return ImageTk.PhotoImage(pil)
+        except Exception:
+            return None
+
+    def _show_tools_menu(self) -> None:
+        """Open the toolbar Tools dropdown under its toggle button."""
+        try:
+            if getattr(self, "_tools_menu", None) is not None:
+                self._tools_menu.destroy()
+        except Exception:
+            pass
+        menu = tk.Menu(self, tearoff=0, bg=COLORS["bg_card"],
+                       fg=COLORS["text"], activebackground=COLORS["accent"],
+                       activeforeground="#ffffff", bd=0, activeborderwidth=0)
+        self._tools_menu = menu
+        self._tools_menu_icons = []
+
+        def add(label, icon_name, command, chord=""):
+            img = self._menu_photo(icon_name)
+            text = f"{label}   {chord}" if chord else label
+            if img is not None:
+                self._tools_menu_icons.append(img)
+                menu.add_command(label=text, image=img, compound="left",
+                                 command=command)
+            else:
+                menu.add_command(label=text, command=command)
+
+        add("Theme", "sun" if self.theme_mgr.is_dark else "moon",
+            self._toggle_theme)
+        add("Visualizer", "chart", self._toggle_visualizer)
+        add("Scheduler", "clock", self._show_scheduler_dialog)
+        add("Remote control", "phone", self._toggle_remote_control)
+        menu.add_separator()
+        add("National Anthem", "flag",
+            lambda: self._arm_danger("anthem"), self._danger_chord("anthem"))
+        add("Jingle", "bell",
+            lambda: self._arm_danger("jingle"), self._danger_chord("jingle"))
+        try:
+            x = self.btn_tools.winfo_rootx()
+            y = self.btn_tools.winfo_rooty() + self.btn_tools.winfo_height() + 2
+            menu.tk_popup(x, y)
+        except Exception:
+            pass
+        finally:
+            try:
+                menu.grab_release()
+            except Exception:
+                pass
+
+    def _danger_chord(self, action_id: str) -> str:
+        """The Ctrl+key chord that confirms `action_id` (from Keys tab)."""
+        _label, key_id, _method = self._DANGER_ACTIONS[action_id]
+        info = getattr(self, "_keybindings", {}).get(key_id) \
+            or _DEFAULT_KEYS.get(key_id)
+        return info[1] if info else "Ctrl+?"
+
+    def _arm_danger(self, action_id: str) -> None:
+        """Arm a dangerous action and ask for Ctrl+key; a second click cancels."""
+        label, _key_id, _method = self._DANGER_ACTIONS[action_id]
+        chord = self._danger_chord(action_id)
+        armed = getattr(self, "_danger_armed", None) == action_id
+        fresh = (time.time() - getattr(self, "_danger_armed_at", 0.0)
+                 <= self._DANGER_WINDOW_SECS)
+        if armed and fresh:
+            self._danger_armed = None
+            self._show_toast(f"{label} cancelled")
+            return
+        self._danger_armed = action_id
+        self._danger_armed_at = time.time()
+        self._show_toast(f"Press {chord} to confirm {label}")
+
+    def _run_danger(self, action_id: str) -> None:
+        """Ctrl+key handler: confirm the armed action, or arm it first."""
+        label, _key_id, method = self._DANGER_ACTIONS[action_id]
+        armed = getattr(self, "_danger_armed", None) == action_id
+        fresh = (time.time() - getattr(self, "_danger_armed_at", 0.0)
+                 <= self._DANGER_WINDOW_SECS)
+        if not (armed and fresh):
+            self._arm_danger(action_id)
+            return
+        self._danger_armed = None
+        getattr(self, method)()
 
     def _filter_queue(self) -> None:
         self._queue_filter = self.queue_search_entry.get().strip().lower()
@@ -8703,11 +8976,11 @@ class RadioApp(ctk.CTk):
         """Show cache info and management buttons"""
         stats = song_cache.get_stats()
         msg = stats + "\n\nClear all cache?\n(Songs will be re-downloaded when played)"
-        result = messagebox.askyesno("📦 Cache Manager", msg)
+        result = messagebox.askyesno("Cache Manager", msg)
         if result:
             count = song_cache.clear()
             self._refresh_queue()
-            messagebox.showinfo("Success", f"🧹 Cache cleared ({count} files)")
+            messagebox.showinfo("Success", f"Cache cleared ({count} files)")
 
     def _open_file(self) -> None:
         """Open .freq file"""
@@ -8753,7 +9026,7 @@ class RadioApp(ctk.CTk):
         self._refresh_queue()
         self._update_now_playing()
         self._refresh_library()
-        self._show_toast("🆕 New playlist — the queue is empty "
+        self._show_toast("New playlist — the queue is empty "
                          "(library/history kept)")
 
     def _import_playlist(self) -> None:
@@ -8801,7 +9074,7 @@ class RadioApp(ctk.CTk):
         self._refresh_queue()
         self._refresh_library()
         self._refresh_presets()
-        parts = [f"📥 Imported {result['added']} song(s)"]
+        parts = [f"Imported {result['added']} song(s)"]
         if result["skipped"]:
             parts.append(f"skipped {result['skipped']} duplicate(s)")
         if unreadable:
@@ -8816,7 +9089,7 @@ class RadioApp(ctk.CTk):
             self.rq.save_to_file(settings=settings)
             self._remember_freq_snapshot(settings, source="saved")
             self._refresh_freq_roundtrip()
-            messagebox.showinfo("Success", f"💾 Saved: {self.rq._save_path.name}")
+            messagebox.showinfo("Success", f"Saved: {self.rq._save_path.name}")
         else:
             self._save_as()
 
@@ -8835,7 +9108,7 @@ class RadioApp(ctk.CTk):
         self.rq.save_to_file(path, settings=settings)
         self._remember_freq_snapshot(settings, source="saved")
         self._refresh_freq_roundtrip()
-        messagebox.showinfo("Success", f"💾 Saved: {Path(path).name}")
+        messagebox.showinfo("Success", f"Saved: {Path(path).name}")
 
     # ── Settings save/restore ──
     def _collect_audio_output(self) -> dict:
@@ -9696,9 +9969,8 @@ class RadioApp(ctk.CTk):
                 if dur > 0:
                     pct = min(100.0, (pos / dur) * 100)
                     self.np_progress.set(pct)
-                    # Update waveform playhead
-                    self.waveform.set_position(pos / dur)
-                    self.np_time_total.configure(text=self._fmt_dur(dur))
+                    # One call paints elapsed, total, time-left, playhead.
+                    self.player_bar.set_times(pos, dur)
                 self.np_time_cur.configure(text=self._fmt_dur(pos))
             # Update VU meter — real output levels from the loopback tap
             # (same source as the mixer meters), covering music on ANY
@@ -9730,6 +10002,27 @@ class RadioApp(ctk.CTk):
                     pass
         except Exception:
             pass
+
+    # -- Auto-DJ (fill the rundown by rule) --
+
+    def _fill_queue_with_autodj(self, count: int = 10) -> None:
+        """Append rule-picked songs to the rundown.
+
+        Never starts, stops or seeks anything: the planner only decides what
+        to add, so an operator can refill the next ten slots while a song is
+        on air and nothing about the broadcast changes.
+        """
+        try:
+            from autodj import fill_queue
+            added = fill_queue(self.rq, {"count": count})
+        except Exception as exc:
+            messagebox.showerror("Auto-DJ", f"Cannot fill the queue:\n{exc}")
+            return
+        if not added:
+            self._show_toast("Auto-DJ: nothing eligible to add")
+            return
+        self._refresh_queue()
+        self._show_toast(f"Auto-DJ added {len(added)} songs")
 
     # -- Studio Display (read-only control-room screen) --
 
@@ -9895,7 +10188,7 @@ class RadioApp(ctk.CTk):
             status = getattr(self, "np_status", None)
             if status is not None:
                 status.configure(
-                    text="⚠ Silence detected "
+                    text="Silence detected "
                          f"({info.get('silent_for', 0):.0f}s, dry-run)")
         except Exception:
             pass
@@ -9965,7 +10258,8 @@ class RadioApp(ctk.CTk):
         scroll = self.tab_settings
 
         # -- Jingle --
-        ctk.CTkLabel(scroll, text="\U0001f3b5 Jingle", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Jingle", image=self._icon("music_note", 14, COLORS["accent"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(8, 4))
         self.jingle_var = ctk.BooleanVar(value=False)
         ctk.CTkSwitch(scroll, text="Enable Jingle", variable=self.jingle_var,
@@ -9983,7 +10277,8 @@ class RadioApp(ctk.CTk):
         self.jingle_interval_entry.bind("<FocusOut>", lambda e: self._on_jingle_interval_change())
         self.jingle_interval_entry.bind("<Return>", lambda e: self._on_jingle_interval_change())
 
-        ctk.CTkButton(scroll, text="\U0001f4c2 Select Jingle File", height=28,
+        ctk.CTkButton(scroll, text="Select Jingle File", image=self._icon("folder_open", 14, COLORS["text"]),
+                       compound="left", height=28,
                        fg_color=COLORS["bg_hover"], hover_color=COLORS["border"], corner_radius=8,
                        command=self._select_jingle).pack(fill="x", padx=8, pady=4)
         self.jingle_label = ctk.CTkLabel(scroll, text="No file selected",
@@ -9992,12 +10287,16 @@ class RadioApp(ctk.CTk):
 
         jingle_test_row = ctk.CTkFrame(scroll, fg_color="transparent")
         jingle_test_row.pack(fill="x", padx=8, pady=(6, 0))
-        ctk.CTkButton(jingle_test_row, text="\u25b6  Play Now (Manual)", width=140, height=28,
+        ctk.CTkButton(jingle_test_row, text="Play Now (Manual)", image=self._icon("play", 12, "#ffffff"),
+                       compound="left", width=140, height=28,
                        fg_color=COLORS["purple"], hover_color=COLORS["purple"],
                        corner_radius=8, font=ctk.CTkFont(size=10, weight="bold"),
                        text_color="#ffffff",
-                       command=self._play_jingle_manual).pack(side="left", padx=4)
-        ctk.CTkButton(jingle_test_row, text="\u23f9  Stop", width=70, height=28,
+                       command=lambda: self._arm_danger("jingle")).pack(side="left", padx=4)
+        ToolTip(jingle_test_row.winfo_children()[-1], text="Jingle (Manual)",
+                description=f"Arms the jingle — press {self._danger_chord('jingle')} to confirm")
+        ctk.CTkButton(jingle_test_row, text="Stop", image=self._icon("stop", 12, "#ffffff"),
+                       compound="left", width=70, height=28,
                        fg_color=COLORS["red"], hover_color=COLORS["red_hover"],
                        corner_radius=8, font=ctk.CTkFont(size=10),
                        text_color="#ffffff",
@@ -10005,7 +10304,8 @@ class RadioApp(ctk.CTk):
 
         self._settings_sep(scroll)
         # -- Mic --
-        ctk.CTkLabel(scroll, text="\U0001f3a4 Microphone", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Microphone", image=self._icon("mic", 14, COLORS["accent"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
 
         # Mic input device selector
@@ -10027,7 +10327,8 @@ class RadioApp(ctk.CTk):
             command=self._on_mic_device_selected,
         )
         self.mic_device_menu.pack(side="left", padx=4)
-        ctk.CTkButton(mic_dev_row, text="\U0001f504", width=26, height=26,
+        ctk.CTkButton(mic_dev_row, text="", image=self._icon("refresh", 12, COLORS["text"]),
+                       width=26, height=26,
                        fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
                        corner_radius=8, font=ctk.CTkFont(size=10),
                        command=self._refresh_mic_devices).pack(side="left", padx=(4, 0))
@@ -10046,7 +10347,8 @@ class RadioApp(ctk.CTk):
         self.mic_gain_label.pack(side="left")
         self.mic_gain_slider.configure(command=self._on_mic_gain_change)
 
-        ctk.CTkButton(scroll, text="\U0001f50a Emergency Mic (Hold)", height=32,
+        ctk.CTkButton(scroll, text="Emergency Mic (Hold)", image=self._icon("mic", 14, "#ffffff"),
+                       compound="left", height=32,
                        fg_color=COLORS["red"], hover_color=COLORS["red_hover"],
                        command=self._emergency_mic_toggle).pack(fill="x", padx=8, pady=2)
 
@@ -10073,13 +10375,15 @@ class RadioApp(ctk.CTk):
                                               border_color=COLORS["border"])
         self.mic_timer_entry.insert(0, "30")
         self.mic_timer_entry.pack(side="left", padx=4)
-        ctk.CTkButton(mic_row, text="\U0001f3a4 Timer Mic", width=100, height=28,
+        ctk.CTkButton(mic_row, text="Timer Mic", image=self._icon("timer", 12, "#000000"),
+                       compound="left", width=104, height=28,
                        fg_color=COLORS["orange"], text_color="#000",
                        command=self._timer_mic_toggle).pack(side="left", padx=4)
 
         self._settings_sep(scroll)
         # -- National Anthem --
-        ctk.CTkLabel(scroll, text="🇹🇭 National Anthem", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="National Anthem", image=self._icon("flag", 14, COLORS["accent"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
 
         self.anthem_var = ctk.BooleanVar(value=True)
@@ -10099,7 +10403,8 @@ class RadioApp(ctk.CTk):
         self.anthem_morning.pack(side="left", padx=4)
         self.anthem_morning.bind("<FocusOut>", lambda e: self._sync_anthem_times())
         self.anthem_morning.bind("<Return>", lambda e: self._sync_anthem_times())
-        ctk.CTkButton(morning_row, text="🕐", width=28, height=24,
+        ctk.CTkButton(morning_row, text="", image=self._icon("clock", 12, COLORS["text"]),
+                       width=28, height=24,
                        fg_color=COLORS["bg_card"], hover_color=COLORS["accent"],
                        font=ctk.CTkFont(size=14),
                        command=lambda: self._open_time_picker(self.anthem_morning)).pack(side="left", padx=2)
@@ -10117,7 +10422,8 @@ class RadioApp(ctk.CTk):
         self.anthem_evening.pack(side="left", padx=4)
         self.anthem_evening.bind("<FocusOut>", lambda e: self._sync_anthem_times())
         self.anthem_evening.bind("<Return>", lambda e: self._sync_anthem_times())
-        ctk.CTkButton(evening_row, text="🕐", width=28, height=24,
+        ctk.CTkButton(evening_row, text="", image=self._icon("clock", 12, COLORS["text"]),
+                       width=28, height=24,
                        fg_color=COLORS["bg_card"], hover_color=COLORS["accent"],
                        font=ctk.CTkFont(size=14),
                        command=lambda: self._open_time_picker(self.anthem_evening)).pack(side="left", padx=2)
@@ -10125,7 +10431,8 @@ class RadioApp(ctk.CTk):
                       text_color=COLORS["text3"]).pack(side="left")
 
         # Anthem file
-        ctk.CTkButton(scroll, text="🎵 Select Anthem File", height=28,
+        ctk.CTkButton(scroll, text="Select Anthem File", image=self._icon("music_note", 14, COLORS["text"]),
+                       compound="left", height=28,
                        fg_color=COLORS["bg_hover"], hover_color=COLORS["border"], corner_radius=8,
                        command=self._select_anthem).pack(fill="x", padx=8, pady=4)
         self.anthem_label = ctk.CTkLabel(scroll, text="No file selected",
@@ -10147,12 +10454,16 @@ class RadioApp(ctk.CTk):
         # Test anthem button
         anthem_test_row = ctk.CTkFrame(scroll, fg_color="transparent")
         anthem_test_row.pack(fill="x", padx=8, pady=(6, 0))
-        ctk.CTkButton(anthem_test_row, text="\u25b6  Play Now (Manual)", width=140, height=28,
+        ctk.CTkButton(anthem_test_row, text="Play Now (Manual)", image=self._icon("play", 12, "#ffffff"),
+                       compound="left", width=140, height=28,
                        fg_color=COLORS["green"], hover_color=COLORS["green_hover"],
                        corner_radius=8, font=ctk.CTkFont(size=10, weight="bold"),
                        text_color="#ffffff",
-                       command=self._test_anthem_play).pack(side="left", padx=4)
-        ctk.CTkButton(anthem_test_row, text="\u23f9  Stop", width=70, height=28,
+                       command=lambda: self._arm_danger("anthem")).pack(side="left", padx=4)
+        ToolTip(anthem_test_row.winfo_children()[-1], text="Anthem (Manual)",
+                description=f"Arms the anthem — press {self._danger_chord('anthem')} to confirm")
+        ctk.CTkButton(anthem_test_row, text="Stop", image=self._icon("stop", 12, "#ffffff"),
+                       compound="left", width=70, height=28,
                        fg_color=COLORS["red"], hover_color=COLORS["red_hover"],
                        corner_radius=8, font=ctk.CTkFont(size=10),
                        text_color="#ffffff",
@@ -10160,7 +10471,8 @@ class RadioApp(ctk.CTk):
 
         self._settings_sep(scroll)
         # -- Commercial --
-        ctk.CTkLabel(scroll, text="\U0001f4e2 Commercial Break", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Commercial Break", image=self._icon("megaphone", 14, COLORS["accent"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
         self.commercial_var = ctk.BooleanVar(value=False)
         ctk.CTkSwitch(scroll, text="Enable Ads", variable=self.commercial_var,
@@ -10178,7 +10490,8 @@ class RadioApp(ctk.CTk):
         self.ad_interval_entry.bind("<FocusOut>", lambda e: self._on_ad_interval_change())
         self.ad_interval_entry.bind("<Return>", lambda e: self._on_ad_interval_change())
 
-        ctk.CTkButton(scroll, text="\U0001f4c2 Add Ad Files", height=28,
+        ctk.CTkButton(scroll, text="Add Ad Files", image=self._icon("folder", 14, COLORS["text"]),
+                       compound="left", height=28,
                        fg_color=COLORS["bg_hover"], hover_color=COLORS["border"], corner_radius=8,
                        command=self._add_commercial_files).pack(fill="x", padx=8, pady=4)
         self.commercial_count_label = ctk.CTkLabel(scroll, text="0 ad files",
@@ -10187,7 +10500,8 @@ class RadioApp(ctk.CTk):
 
         self._settings_sep(scroll)
         # -- Normalization --
-        ctk.CTkLabel(scroll, text="\U0001f50a Volume Normalization", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Volume Normalization", image=self._icon("volume", 14, COLORS["accent"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
         self.norm_var = ctk.BooleanVar(value=False)
         ctk.CTkSwitch(scroll, text="Enable Normalization", variable=self.norm_var,
@@ -10215,9 +10529,11 @@ class RadioApp(ctk.CTk):
         # so an older .freq that still carries an "eq" block restores into
         # those same bands instead of silently losing the operator's curve.
         # -- Audio Edit --
-        ctk.CTkLabel(scroll, text="\u2702\ufe0f Audio Edit", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Audio Edit", image=self._icon("content_cut", 14, COLORS["accent"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
-        ctk.CTkButton(scroll, text="\U0001f4c2 Select Audio to Edit", height=28,
+        ctk.CTkButton(scroll, text="Select Audio to Edit",
+                       image=self._icon("folder_open", 14, COLORS["text"]), compound="left", height=28,
                        fg_color=COLORS["bg_hover"], hover_color=COLORS["border"], corner_radius=8,
                        command=self._select_edit_file).pack(fill="x", padx=8, pady=2)
         self.edit_file_label = ctk.CTkLabel(scroll, text="No file selected",
@@ -10235,15 +10551,18 @@ class RadioApp(ctk.CTk):
 
         self._settings_sep(scroll)
         # -- Cache --
-        ctk.CTkLabel(scroll, text="\U0001f4e6 Cache", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Cache", image=self._icon("inbox", 14, COLORS["accent"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
-        ctk.CTkButton(scroll, text="\U0001f5d1 Clear Cache", height=28,
+        ctk.CTkButton(scroll, text="Clear Cache", image=self._icon("delete", 14, "#ffffff"),
+                       compound="left", height=28,
                        fg_color=COLORS["red"], hover_color=COLORS["red_hover"],
                        command=self._show_cache_menu).pack(fill="x", padx=8, pady=2)
 
         self._settings_sep(scroll)
         # -- Autosave --
-        ctk.CTkLabel(scroll, text="\U0001f4be Autosave", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Autosave", image=self._icon("save", 14, COLORS["accent"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
 
         self.autosave_var = ctk.BooleanVar(value=self._autosave_enabled)
@@ -10270,20 +10589,24 @@ class RadioApp(ctk.CTk):
 
         self._settings_sep(scroll)
         # -- Theme --
-        ctk.CTkLabel(scroll, text="\U0001f3a8 Theme", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Theme", image=self._icon("moon", 14, COLORS["accent"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
         theme_row = ctk.CTkFrame(scroll, fg_color="transparent")
         theme_row.pack(fill="x", padx=8, pady=2)
-        ctk.CTkButton(theme_row, text="\u2600\ufe0f Light", width=80, height=28,
+        ctk.CTkButton(theme_row, text="Light", image=self._icon("sun", 14, COLORS["text"]),
+                       compound="left", width=84, height=28,
                        fg_color=COLORS["bg_hover"], hover_color=COLORS["border"], corner_radius=8,
                        command=self._set_light_theme).pack(side="left", padx=4)
-        ctk.CTkButton(theme_row, text="\U0001f319 Dark", width=80, height=28,
+        ctk.CTkButton(theme_row, text="Dark", image=self._icon("moon", 14, COLORS["text"]),
+                       compound="left", width=84, height=28,
                        fg_color=COLORS["bg_hover"], hover_color=COLORS["border"], corner_radius=8,
                        command=self._set_dark_theme).pack(side="left", padx=4)
 
         self._settings_sep(scroll)
         # -- Focus Mode --
-        ctk.CTkLabel(scroll, text="\U0001f3af Focus Mode", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Focus Mode", image=self._icon("target", 14, COLORS["accent"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
         self.focus_sleep_var = ctk.BooleanVar(value=False)
         ctk.CTkSwitch(scroll, text="Prevent system sleep while running",
@@ -10303,11 +10626,14 @@ class RadioApp(ctk.CTk):
 
         self._settings_sep(scroll)
         # -- Air-Check Recorder --
-        ctk.CTkLabel(scroll, text="\U0001f534 Air-Check Recorder", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Air-Check Recorder", image=self._icon("record", 12, COLORS["red"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
         air_row = ctk.CTkFrame(scroll, fg_color="transparent")
         air_row.pack(fill="x", padx=8, pady=2)
-        self.aircheck_btn = ctk.CTkButton(air_row, text="\u23fa  Record Output", width=150, height=32,
+        self.aircheck_btn = ctk.CTkButton(air_row, text="Record Output",
+                                            image=self._icon("record", 12, "#ffffff"), compound="left",
+                                            width=150, height=32,
                                             fg_color=COLORS["red"], hover_color=COLORS["red_hover"],
                                             corner_radius=8, font=ctk.CTkFont(size=11, weight="bold"),
                                             text_color="#ffffff",
@@ -10316,7 +10642,8 @@ class RadioApp(ctk.CTk):
         self.aircheck_status = ctk.CTkLabel(air_row, text="", font=ctk.CTkFont(size=10),
                                               text_color=COLORS["text3"])
         self.aircheck_status.pack(side="left", padx=6)
-        ctk.CTkButton(scroll, text="\U0001f4c2  Choose Save Folder", height=28,
+        ctk.CTkButton(scroll, text="Choose Save Folder", image=self._icon("folder_open", 14, COLORS["text"]),
+                       compound="left", height=28,
                        fg_color=COLORS["bg_hover"], hover_color=COLORS["border"], corner_radius=8,
                        command=self._choose_aircheck_folder).pack(fill="x", padx=8, pady=2)
         self.aircheck_folder_label = ctk.CTkLabel(scroll, text="Saving next to the app",
@@ -10388,8 +10715,8 @@ class RadioApp(ctk.CTk):
 
         self._settings_sep(scroll)
         # -- Silence Sentinel (Ultimate · U4, dry-run) --
-        ctk.CTkLabel(scroll, text="\U0001f916 Silence Sentinel",
-                     font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Silence Sentinel", image=self._icon("search", 14, COLORS["accent"]),
+                     compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                      text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
         ctk.CTkLabel(scroll,
                      text="Warns when the broadcast output stays silent too long.\n"
@@ -10433,15 +10760,16 @@ class RadioApp(ctk.CTk):
         # editing. A Settings copy edited the same global chain with no
         # context and made "which mic am I changing?" unanswerable.
         # ── Master Broadcast Chain (0926.2 P1) ──
-        ctk.CTkLabel(scroll, text="\U0001f3a6 Master Broadcast Chain",
-                     font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Master Broadcast Chain", image=self._icon("tune", 14, COLORS["accent"]),
+                     compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                      text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
         ctk.CTkLabel(scroll,
                      text="Broadcast processing on the ON-AIR mix (music + mics):\n"
                           "EQ -> Compressor -> Limiter. All OFF = untouched.",
                      font=ctk.CTkFont(size=9), text_color=COLORS["text3"],
                      justify="left").pack(anchor="w", padx=12)
-        ctk.CTkButton(scroll, text="⚙ Configure Master Chain…", height=30,
+        ctk.CTkButton(scroll, text="Configure Master Chain…",
+                      image=self._icon("settings", 14, COLORS["text"]), compound="left", height=30,
                       fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
                       corner_radius=6,
                       command=self._open_master_chain).pack(fill="x", padx=8, pady=(4, 2))
@@ -10453,19 +10781,21 @@ class RadioApp(ctk.CTk):
 
         # ── Broadcast Check + Mic Doctor (pre-show readiness tools) ──
         self._settings_sep(scroll)
-        ctk.CTkLabel(scroll, text="\\U0001f4e1 Broadcast Check",
-                     font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Broadcast Check", image=self._icon("broadcast", 14, COLORS["accent"]),
+                     compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                      text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
         ctk.CTkLabel(scroll,
                      text="Pre-show readiness probe — read-only, changes nothing.\n"
                           "Checks queue, mics, output engine, sentinel, plugins, disk.",
                      font=ctk.CTkFont(size=9), text_color=COLORS["text3"],
                      justify="left").pack(anchor="w", padx=12)
-        ctk.CTkButton(scroll, text="▶ Run broadcast check", height=30,
+        ctk.CTkButton(scroll, text="Run broadcast check",
+                      image=self._icon("play", 12, COLORS["text"]), compound="left", height=30,
                       fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
                       corner_radius=6,
                       command=self._run_broadcast_check).pack(fill="x", padx=8, pady=(4, 2))
-        ctk.CTkButton(scroll, text="🎙 Mic Doctor — test every mic…", height=30,
+        ctk.CTkButton(scroll, text="Mic Doctor — test every mic…",
+                      image=self._icon("mic", 14, COLORS["text"]), compound="left", height=30,
                       fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
                       corner_radius=6,
                       command=self._open_mic_doctor).pack(fill="x", padx=8, pady=(0, 2))
@@ -10476,8 +10806,8 @@ class RadioApp(ctk.CTk):
 
         # ── Plugins (U5 SDK — observe-only) ──
         self._settings_sep(scroll)
-        ctk.CTkLabel(scroll, text="\U0001f9e9 Plugins",
-                     font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Plugins", image=self._icon("bolt", 14, COLORS["accent"]),
+                     compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                      text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
         ctk.CTkLabel(scroll,
                      text="Drop .py files into the plugins folder — they receive\n"
@@ -10492,11 +10822,13 @@ class RadioApp(ctk.CTk):
         self._plugin_status_label.pack(anchor="w", padx=12)
         plugin_btns = ctk.CTkFrame(scroll, fg_color="transparent")
         plugin_btns.pack(fill="x", padx=8, pady=(4, 2))
-        ctk.CTkButton(plugin_btns, text="\U0001f504 Reload", width=100, height=26,
+        ctk.CTkButton(plugin_btns, text="Reload", image=self._icon("refresh", 12, COLORS["text"]),
+                      compound="left", width=100, height=26,
                       fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
                       corner_radius=6,
                       command=self._reload_plugins).pack(side="left", padx=(4, 6))
-        ctk.CTkButton(plugin_btns, text="\U0001f4c2 Open folder", width=110, height=26,
+        ctk.CTkButton(plugin_btns, text="Open folder", image=self._icon("folder_open", 12, COLORS["text"]),
+                      compound="left", width=110, height=26,
                       fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
                       corner_radius=6,
                       command=self._open_plugin_folder).pack(side="left")
@@ -10509,9 +10841,11 @@ class RadioApp(ctk.CTk):
 
         self._settings_sep(scroll)
         # -- Save / Load Settings --
-        ctk.CTkLabel(scroll, text="\U0001f4be Settings", font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text="Settings", image=self._icon("settings", 14, COLORS["accent"]),
+                      compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(16, 4))
-        ctk.CTkButton(scroll, text="\U0001f4be  Save All Settings", height=36,
+        ctk.CTkButton(scroll, text="Save All Settings", image=self._icon("save", 14, "#ffffff"),
+                       compound="left", height=36,
                        fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"],
                        corner_radius=8, font=ctk.CTkFont(size=12, weight="bold"),
                        text_color="#ffffff",
@@ -10519,15 +10853,16 @@ class RadioApp(ctk.CTk):
         self._save_settings_status = ctk.CTkLabel(scroll, text="",
                                                     font=ctk.CTkFont(size=10), text_color=COLORS["text3"])
         self._save_settings_status.pack(anchor="w", padx=12)
-        ctk.CTkButton(scroll, text="\U0001f4c2  Load Settings from File", height=32,
+        ctk.CTkButton(scroll, text="Load Settings from File",
+                       image=self._icon("folder_open", 14, COLORS["text"]), compound="left", height=32,
                        fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
                        corner_radius=8, font=ctk.CTkFont(size=11),
                        command=self._load_settings_from_freq).pack(fill="x", padx=8, pady=(2, 8))
 
         self._settings_sep(scroll)
         # -- .freq round-trip (what is saved vs. what was restored) --
-        ctk.CTkLabel(scroll, text="\U0001f9fe .freq Round-Trip",
-                     font=ctk.CTkFont(size=12, weight="bold"),
+        ctk.CTkLabel(scroll, text=".freq Round-Trip", image=self._icon("refresh", 14, COLORS["accent"]),
+                     compound="left", font=ctk.CTkFont(size=12, weight="bold"),
                      text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(12, 4))
         ctk.CTkLabel(scroll,
                      text="Read-only. Left = what THIS session will write on\n"
@@ -10542,7 +10877,8 @@ class RadioApp(ctk.CTk):
             font=ctk.CTkFont(family="Consolas", size=10),
             text_color=COLORS["text"])
         self.freq_roundtrip_box.pack(fill="x", padx=8, pady=(4, 2))
-        ctk.CTkButton(scroll, text="\U0001f504  Refresh preview", height=26,
+        ctk.CTkButton(scroll, text="Refresh preview", image=self._icon("refresh", 12, COLORS["text"]),
+                      compound="left", height=26,
                       fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
                       corner_radius=6, font=ctk.CTkFont(size=10),
                       command=self._refresh_freq_roundtrip).pack(fill="x", padx=8,
@@ -10759,7 +11095,7 @@ class RadioApp(ctk.CTk):
                       text_color=COLORS["text3"]).pack(side="left")
 
         # ── Status ──
-        self.stream_status_label = ctk.CTkLabel(scroll, text="● Offline",
+        self.stream_status_label = ctk.CTkLabel(scroll, text="Offline",
                                                   font=ctk.CTkFont(size=11, weight="bold"),
                                                   text_color=COLORS["text3"])
         self.stream_status_label.pack(anchor="w", padx=8, pady=(12, 4))
@@ -10794,7 +11130,7 @@ class RadioApp(ctk.CTk):
         native_row = ctk.CTkFrame(scroll, fg_color="transparent")
         native_row.pack(fill="x", padx=8, pady=(0, 4))
         self.chk_native_mix = ctk.CTkCheckBox(
-            native_row, text="🔴 Live mix — broadcast mics + music as heard",
+            native_row, text="Live mix — broadcast mics + music as heard",
             variable=self.stream_native_var,
             font=ctk.CTkFont(size=11), text_color=COLORS["text2"],
             fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"])
@@ -10814,13 +11150,13 @@ class RadioApp(ctk.CTk):
 
         reqs = []
         if not FFMPEG_AVAILABLE:
-            reqs.append("❌ FFmpeg not found - install from ffmpeg.org")
+            reqs.append("FFmpeg not found - install from ffmpeg.org")
         else:
-            reqs.append("✅ FFmpeg")
+            reqs.append("FFmpeg")
         if not WEBRTC_AVAILABLE:
-            reqs.append("❌ aiortc not found - pip install aiortc (WebRTC only)")
+            reqs.append("aiortc not found - pip install aiortc (WebRTC only)")
         else:
-            reqs.append("✅ aiortc")
+            reqs.append("aiortc")
         for req in reqs:
             ctk.CTkLabel(scroll, text=req, font=ctk.CTkFont(size=10),
                           text_color=COLORS["text3"]).pack(anchor="w", padx=12)
@@ -10831,7 +11167,8 @@ class RadioApp(ctk.CTk):
         # ═══ Stream Relay (Pull from URL) ═══
         ctk.CTkFrame(scroll, height=1, fg_color=COLORS["border"]).pack(
             fill="x", padx=12, pady=(12, 6))
-        ctk.CTkLabel(scroll, text="🔗 Stream Relay",
+        ctk.CTkLabel(scroll, text="Stream Relay", image=self._icon("broadcast", 14, COLORS["accent"]),
+                      compound="left",
                       font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["accent"]).pack(anchor="w", padx=8, pady=(4, 4))
         ctk.CTkLabel(scroll, text="Pull audio from an internet stream URL",
@@ -10848,14 +11185,16 @@ class RadioApp(ctk.CTk):
         relay_btn_frame = ctk.CTkFrame(scroll, fg_color="transparent")
         relay_btn_frame.pack(fill="x", padx=8, pady=4)
         self.btn_relay_start = ctk.CTkButton(
-            relay_btn_frame, text="▶ Pull & Play", height=32,
+            relay_btn_frame, text="Pull & Play", image=self._icon("play", 12, "#ffffff"),
+            compound="left", height=32,
             fg_color=COLORS["green"], hover_color=COLORS["green_hover"],
             corner_radius=8, font=ctk.CTkFont(size=11, weight="bold"),
             text_color="#ffffff",
             command=self._start_relay)
         self.btn_relay_start.pack(side="left", padx=4)
         self.btn_relay_stop = ctk.CTkButton(
-            relay_btn_frame, text="⏹ Stop", height=32,
+            relay_btn_frame, text="Stop", image=self._icon("stop", 12, "#ffffff"),
+            compound="left", height=32,
             fg_color=COLORS["red"], hover_color=COLORS["red_hover"],
             corner_radius=8, font=ctk.CTkFont(size=11),
             text_color="#ffffff", state="disabled",
@@ -10878,7 +11217,7 @@ class RadioApp(ctk.CTk):
             messagebox.showerror("FFmpeg required", "FFmpeg is needed for stream relay.")
             return
         self._stop_relay()
-        self.relay_status_label.configure(text="🔗 Connecting...", text_color=COLORS["orange"])
+        self.relay_status_label.configure(text="Connecting...", text_color=COLORS["orange"])
         self.btn_relay_start.configure(state="disabled")
         self.btn_relay_stop.configure(state="normal")
 
@@ -10902,7 +11241,7 @@ class RadioApp(ctk.CTk):
                 self._relay_process = subprocess.Popen(
                     cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 self.after(0, lambda: self.relay_status_label.configure(
-                    text="🔗 Buffering...", text_color=COLORS["orange"]))
+                    text="Buffering...", text_color=COLORS["orange"]))
                 # Wait for enough data to accumulate
                 waited = 0
                 while waited < 15:
@@ -10920,7 +11259,7 @@ class RadioApp(ctk.CTk):
                 self._relay_process.wait()
             except Exception as e:
                 self.after(0, lambda: self.relay_status_label.configure(
-                    text=f"❌ {e}", text_color=COLORS["red"]))
+                    text=f"{e}", text_color=COLORS["red"]))
                 self.after(0, lambda: self.btn_relay_start.configure(state="normal"))
                 self.after(0, lambda: self.btn_relay_stop.configure(state="disabled"))
 
@@ -10937,7 +11276,7 @@ class RadioApp(ctk.CTk):
                               channel="relay",
                               reason="playing a fetched relay segment")
             self.relay_status_label.configure(
-                text="🔗 Playing relay stream", text_color=COLORS["green"])
+                text="Playing relay stream", text_color=COLORS["green"])
 
     def _stop_relay(self) -> None:
         """Stop the relay stream."""
@@ -11153,7 +11492,7 @@ class RadioApp(ctk.CTk):
         )
 
         if streamer.start():
-            self.stream_status_label.configure(text="🔴 Streaming", text_color=COLORS["red"])
+            self.stream_status_label.configure(text="Streaming", text_color=COLORS["red"])
             self.stream_info_label.configure(text=f"{proto_name} @ {host}:{port}")
             self.btn_stream_start.configure(state="disabled")
             self.btn_stream_stop.configure(state="normal")
@@ -11167,7 +11506,7 @@ class RadioApp(ctk.CTk):
             err = "FFmpeg not found" if not FFMPEG_AVAILABLE else "Connection failed — check server"
             if proto == StreamProtocol.WEBRTC and not WEBRTC_AVAILABLE:
                 err = "aiortc not installed — pip install aiortc"
-            self.stream_status_label.configure(text=f"❌ {err}", text_color=COLORS["red"])
+            self.stream_status_label.configure(text=f"{err}", text_color=COLORS["red"])
 
     def _stream_current_if_playing(self) -> None:
         """Stream the currently playing song if one exists."""
@@ -11197,10 +11536,10 @@ class RadioApp(ctk.CTk):
                 info = f"{time_str} | Connected to {s.server_info}"
                 if s.listeners > 0:
                     info += f" | {s.listeners} listeners"
-                self.stream_status_label.configure(text="🔴 Streaming", text_color=COLORS["red"])
+                self.stream_status_label.configure(text="Streaming", text_color=COLORS["red"])
                 self.stream_info_label.configure(text=info)
             elif streamer.state == StreamState.RECONNECTING:
-                self.stream_status_label.configure(text="⚠ Reconnecting", text_color=COLORS["orange"])
+                self.stream_status_label.configure(text="Reconnecting", text_color=COLORS["orange"])
                 eta = getattr(streamer, "reconnect_eta", 0.0)
                 attempt = getattr(streamer, "reconnect_attempt", 0)
                 remaining = max(0, int(round(eta - time.time()))) if eta else 0
@@ -11208,10 +11547,10 @@ class RadioApp(ctk.CTk):
                     text=f"Icecast connection lost; retrying in {remaining}s "
                          f"(attempt {attempt})...")
             elif streamer.state == StreamState.ERROR:
-                self.stream_status_label.configure(text="❌ Stream error", text_color=COLORS["red"])
+                self.stream_status_label.configure(text="Stream error", text_color=COLORS["red"])
                 self.stream_info_label.configure(text="Connection failed; check Icecast settings and logs")
             elif hasattr(self, '_relay_playing') and self._relay_playing:
-                self.stream_status_label.configure(text="🔗 Relay active", text_color=COLORS["green"])
+                self.stream_status_label.configure(text="Relay active", text_color=COLORS["green"])
         except Exception:
             pass
 
@@ -11220,7 +11559,7 @@ class RadioApp(ctk.CTk):
         """Broadcast the LIVE master mix through the native C++ sender."""
         if not _native_mix.available():
             self.stream_status_label.configure(
-                text="❌ native_stream module missing", text_color=COLORS["red"])
+                text="native_stream module missing", text_color=COLORS["red"])
             return
         try:
             if self.stream_protocol_var.get() == "Shoutcast":
@@ -11243,7 +11582,7 @@ class RadioApp(ctk.CTk):
         if _native_mix.start(host, port, mount, username, password,
                              self.stream_name.get() or "FreQ Radio",
                              bitrate=int(self.stream_bitrate_var.get())):
-            self.stream_status_label.configure(text="🔴 Live mix on air",
+            self.stream_status_label.configure(text="Live mix on air",
                                                 text_color=COLORS["red"])
             self.stream_info_label.configure(
                 text=f"native @ {host}:{port}{mount} — mics + music as heard")
@@ -11258,7 +11597,7 @@ class RadioApp(ctk.CTk):
         else:
             err = _native_mix.status()["error"] or "Connection failed — check server"
             self.stream_status_label.configure(
-                text=f"❌ {err}", text_color=COLORS["red"])
+                text=f"{err}", text_color=COLORS["red"])
 
     def _push_native_metadata(self) -> None:
         """Send the current queue item to listeners as ICY metadata."""
@@ -11278,8 +11617,8 @@ class RadioApp(ctk.CTk):
         if getattr(self, "stream_native_var", None) and self.stream_native_var.get() \
                 and _native_mix.active:
             st = _native_mix.status()
-            icon = {"Streaming": "🔴", "Reconnecting": "⚠",
-                    "Error": "❌"}.get(st["state"], "●")
+            icon = {"Streaming": "", "Reconnecting": "",
+                    "Error": ""}.get(st["state"], "")
             color = {"Streaming": COLORS["red"],
                      "Reconnecting": COLORS["orange"],
                      "Error": COLORS["red"]}.get(st["state"], COLORS["text3"])
@@ -11324,7 +11663,8 @@ class RadioApp(ctk.CTk):
         # Header (compact)
         hdr = ctk.CTkFrame(tab, fg_color="transparent")
         hdr.pack(fill="x", padx=8, pady=(6, 2))
-        ctk.CTkLabel(hdr, text="🎚️  Audio Mixer",
+        ctk.CTkLabel(hdr, text="Audio Mixer", image=self._icon("tune", 14, COLORS["text"]),
+                     compound="left",
                       font=ctk.CTkFont(size=12, weight="bold"),
                       text_color=COLORS["text"]).pack(side="left")
         ctk.CTkFrame(tab, height=2, fg_color=COLORS["accent"]).pack(fill="x", padx=8, pady=(0, 4))
@@ -11495,6 +11835,9 @@ class RadioApp(ctk.CTk):
             "paste":       self._on_paste,
             "toggle_crossfade": lambda e: self._toggle_crossfade(),
             "deselect":    lambda e: self._clear_queue_selection(),
+            "anthem_confirm": lambda e: self._run_danger("anthem"),
+            "jingle_confirm": lambda e: self._run_danger("jingle"),
+            "ad_confirm": lambda e: self._run_danger("ad"),
         }
 
         # Bind new keys
@@ -11795,7 +12138,7 @@ class RadioApp(ctk.CTk):
                 p = self._aircheck_native_start()
                 self.aircheck_auto_status.configure(
                     text="auto air-check: recording", text_color=COLORS["red"])
-                self._toast("🔴 On air — auto air-check started") if hasattr(self, "_toast") else None
+                self._toast("On air — auto air-check started") if hasattr(self, "_toast") else None
             except Exception as e:
                 self.aircheck_auto_status.configure(
                     text=f"auto air-check error: {e}",
@@ -11961,7 +12304,7 @@ class RadioApp(ctk.CTk):
         """Auto air-check switched: if it was mid-recording and the show is
         no longer on air, close the file cleanly right away."""
         if hasattr(self, "_toast"):
-            self._toast("🟢 Auto air-check enabled — records while on air"
+            self._toast("Auto air-check enabled — records while on air"
                         if self.aircheck_auto_var.get()
                         else "Auto air-check disabled")
 
@@ -12048,7 +12391,7 @@ class RadioApp(ctk.CTk):
         the interrupted song resuming at the wrong position.
         """
         if self._jingle_playing or self._anthem_playing:
-            self._show_toast("🔔 A jingle/anthem is already playing")
+            self._show_toast("A jingle/anthem is already playing")
             return
         if not self.jingle.jingle_file:
             messagebox.showwarning("No jingle file", "Select a jingle file first.")
@@ -12057,7 +12400,7 @@ class RadioApp(ctk.CTk):
             messagebox.showwarning("File not found", f"Jingle file not found:\n{self.jingle.jingle_file}")
             return
         if self._channel_factor("jingle") == 0.0:
-            self._show_toast("🔔 Jingle channel is muted in the mixer")
+            self._show_toast("Jingle channel is muted in the mixer")
             return
         # As-run: the song on air is cut for this jingle. Close it with the
         # honest reason FIRST (the jingle's own entry opens below).
@@ -12074,7 +12417,7 @@ class RadioApp(ctk.CTk):
         self._jingle_playing = True
         self._active_source_channel = "jingle"
         self._apply_mixer_volumes()
-        self.np_status.configure(text="🔔 Jingle (manual)...", text_color=COLORS["purple"])
+        self.np_status.configure(text="Jingle (manual)...", text_color=COLORS["purple"])
         try:
             ok = self.audio_player.play_file(
                 self.jingle.jingle_file, duration=0,
@@ -12087,11 +12430,11 @@ class RadioApp(ctk.CTk):
             self._active_source_channel = "music"
             self._apply_mixer_volumes()
             self.np_status.configure(text="", text_color=COLORS["text2"])
-            self._show_toast("⚠️ Cannot play jingle file")
+            self._show_toast("Cannot play jingle file")
             self._jingle_resume()  # restore whatever was playing before
             return
         self._playing = True
-        self.btn_play.configure(text="⏸")
+        self._set_play_icon(True)
         self._asrun_begin(
             "jingle", title=Path(self.jingle.jingle_file).stem or "jingle",
             path=self.jingle.jingle_file, channel="jingle",
@@ -12101,6 +12444,102 @@ class RadioApp(ctk.CTk):
         """Stop jingle playback and resume the previous song."""
         self.audio_player.stop()
         self._jingle_resume()
+
+    def _play_ad_break_manual(self) -> None:
+        """Manually air the next ad from the commercial list now.
+
+        Same engine rule as the manual jingle: STOP the current track (never
+        pause), play the ad, then restore the interrupted song at its saved
+        position. The ad file advances the round-robin index like an
+        automatic break does.
+        """
+        if self._ad_playing or self._jingle_playing or self._anthem_playing:
+            self._show_toast("A break/jingle/anthem is already playing")
+            return
+        ads = [p for p in (getattr(self.commercial, "ads", None) or []) if p]
+        if not ads:
+            messagebox.showwarning("No ad files", "Add at least one ad file to the commercial break first.")
+            return
+        ad_file = ads[self.commercial.current_ad_index % len(ads)]
+        if not os.path.isfile(ad_file):
+            messagebox.showwarning("File not found", f"Ad file not found:\n{ad_file}")
+            return
+        if self._channel_factor("ads") == 0.0:
+            self._show_toast("Ads channel is muted in the mixer")
+            return
+        # As-run: the song on air is cut for this ad break.
+        self._asrun_end_active("interrupted")
+        self._ad_was_playing = self._playing
+        self._ad_saved_index = self.rq.current_index
+        self._ad_saved_position = 0.0
+        if self._playing and self.audio_player.available:
+            self._ad_saved_position = self.audio_player.get_position()
+        self._playing = False
+        self.audio_player.stop()
+        self.commercial.current_ad_index += 1
+        self._ad_playing = True
+        self._active_source_channel = "ads"
+        self._apply_mixer_volumes()
+        self.np_status.configure(text="Ad break (manual)...", text_color=COLORS["orange"])
+        try:
+            ok = self.audio_player.play_file(
+                ad_file, duration=0,
+                on_finish=lambda: self.after(0, self._ad_resume))
+        except Exception:
+            logging.getLogger("freq.gui").exception("ad play_file raised for %s", ad_file)
+            ok = False
+        if not ok:
+            self._ad_playing = False
+            self._active_source_channel = "music"
+            self._apply_mixer_volumes()
+            self.np_status.configure(text="", text_color=COLORS["text2"])
+            self._show_toast("Cannot play ad file")
+            self._ad_resume()
+            return
+        self._playing = True
+        self._set_play_icon(True)
+        self._asrun_begin(
+            "ad", title=Path(ad_file).stem or "ad break",
+            path=ad_file, channel="ads",
+            reason="ad break (pressed by the operator)")
+
+    def _ad_resume(self) -> None:
+        """Restore the interrupted song after a manual ad break."""
+        def _do_resume():
+            self._ad_playing = False
+            self._active_source_channel = "music"
+            self._apply_mixer_volumes()
+            if (not getattr(self, "_ad_was_playing", False)
+                    or self._ad_playing or self._jingle_playing
+                    or self._anthem_playing):
+                return
+            self._ad_was_playing = False
+            idx = getattr(self, '_ad_saved_index', self.rq.current_index)
+            pos = getattr(self, '_ad_saved_position', 0.0)
+            if idx is None or not (0 <= idx < len(self.rq.queue)):
+                return
+            song = self.rq.queue[idx]
+            self._saved_playback_position = pos
+            self._playing = True
+            self._asrun_begin("music", song, channel="music",
+                              reason="resumed the song after the ad break")
+            if song.source == "youtube" and song.url:
+                self.audio_player.play_youtube(
+                    song.url, duration=song.duration, song_id=song.id,
+                    title=song.title,
+                    on_finish=lambda: self.after(0, self._on_track_finished),
+                    start_position=pos,
+                )
+            elif song.file_path and os.path.isfile(song.file_path):
+                self.audio_player.play_file(
+                    song.file_path, duration=song.duration,
+                    on_finish=lambda: self.after(0, self._on_track_finished),
+                )
+                if pos > 0.3:
+                    self.after(100, lambda p=pos: self.audio_player.seek(p))
+            else:
+                self._play_index(idx)
+        self.after(0, _do_resume)
 
     def _jingle_resume(self) -> None:
         """Restore the interrupted song after a manual jingle.
@@ -12314,7 +12753,7 @@ class RadioApp(ctk.CTk):
         lines = []
         for name, ok, detail in self._broadcast_check_rows():
             fails += 0 if ok else 1
-            mark = "✔" if ok else "✘"
+            mark = ""if ok else ""
             lines.append(f"{mark} {name}: {detail}")
         if fails:
             lines.append(f"{fails} check(s) need attention before going live.")
@@ -12338,19 +12777,11 @@ class RadioApp(ctk.CTk):
             messagebox.showerror("Mic Doctor",
                                  f"Native capture module unavailable:\n{err}")
             return
-        dialog = ctk.CTkToplevel(self)
-        dialog.title("Mic Doctor")
-        dialog.geometry("520x420")
-        dialog.minsize(440, 340)
-        dialog.transient(self)
-        dialog.grab_set()
-        ctk.CTkLabel(dialog, text="Which microphone actually has signal?",
-                     font=ctk.CTkFont(size=13, weight="bold")).pack(pady=(14, 2))
-        ctk.CTkLabel(dialog,
-                     text="Each mic is opened alone for ~2.5 s and closed again.\n"
-                          "Speak into one mic at a time; watch its peak move.",
-                     font=ctk.CTkFont(size=9), text_color=COLORS["text3"],
-                     justify="center").pack()
+        window = FreQWindow(
+            self, "Mic Doctor",
+            subtitle="Each mic is opened alone for ~2.5 s — speak into one at a time",
+            size=(520, 470), min_size=(440, 400), resizable=(True, True))
+        dialog = window.body
         body = ctk.CTkFrame(dialog, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=14, pady=(8, 4))
         rows = {}
@@ -12385,7 +12816,7 @@ class RadioApp(ctk.CTk):
             close_cap()
             peak = state["peak"]
             if peak >= 0.02:
-                set_row(state["eid"], f"✔ SIGNAL  peak {peak:.2f}",
+                set_row(state["eid"], f"SIGNAL  peak {peak:.2f}",
                         COLORS["green"])
             else:
                 set_row(state["eid"], "— silent (no signal)",
@@ -12409,7 +12840,7 @@ class RadioApp(ctk.CTk):
                     cap.start()
                     state["cap"] = cap
                 except Exception as err:
-                    set_row(eid, f"✘ failed to open: {err}", COLORS["red"])
+                    set_row(eid, f"failed to open: {err}", COLORS["red"])
                     state["cap"] = False
                     dialog.after(60, tick)
                     return
@@ -12446,14 +12877,9 @@ class RadioApp(ctk.CTk):
                                font=ctk.CTkFont(size=10))
             lab.pack(side="right")
             rows[eid] = lab
-        btnbar = ctk.CTkFrame(dialog, fg_color="transparent")
-        btnbar.pack(side="bottom", fill="x", padx=14, pady=10)
-        ctk.CTkButton(btnbar, text="Close", width=90, height=30,
-                      command=dialog.destroy).pack(side="right")
-        ctk.CTkButton(btnbar, text="▶ Test all mics", width=140, height=30,
-                      fg_color=COLORS["green_dark"],
-                      hover_color=COLORS["green_hover"],
-                      command=run_all).pack(side="right", padx=(0, 8))
+        window.add_button("Close", window.close, kind="ghost", width=90)
+        window.add_button("Test all mics", run_all, kind="success", width=140,
+                          default=True, icon="play")
         run_all()
 
     # ── Mic Filters dialog (OBS-style chain, all native C++) ─────────
@@ -12551,20 +12977,12 @@ class RadioApp(ctk.CTk):
         if not lim_on:
             ceil_db = -1.0          # keep a sane slider value while switched off
 
-        dialog = ctk.CTkToplevel(self)
-        dialog.title("Master Broadcast Chain")
-        dialog.geometry("660x580")
-        dialog.minsize(600, 520)
-        dialog.resizable(True, True)
-        dialog.transient(self)
-
-        top = ctk.CTkFrame(dialog, fg_color="transparent")
-        top.pack(fill="x", padx=14, pady=(10, 2))
-        ctk.CTkLabel(top, text="Master broadcast chain",
-                     font=ctk.CTkFont(size=13, weight="bold")).pack(side="left")
-        ctk.CTkLabel(top, text="EQ -> Compressor -> Limiter on the ON-AIR mix",
-                     font=ctk.CTkFont(size=9),
-                     text_color=COLORS["text3"]).pack(side="left", padx=(10, 0))
+        window = FreQWindow(
+            self, "Master Broadcast Chain",
+            subtitle="EQ → Compressor → Limiter on the ON-AIR mix",
+            size=(660, 620), min_size=(600, 560), resizable=(True, True),
+            modal=False)
+        dialog = window.body
         # Honest status: the chain only runs inside the native WASAPI
         # renderer, so on the pygame fallback nothing would be audible.
         engine_note = ctk.CTkLabel(dialog, text="", anchor="w", justify="left",
@@ -12778,11 +13196,15 @@ class RadioApp(ctk.CTk):
                          "stages apply as soon as the WASAPI output plays.")
             self._refresh_master_chain_status()
 
-        def apply_and_close():
+        def save_chain():
+            """Keep what the operator set — run by Close and by the X alike."""
             commit()
             self._master_chain_immediate = immediate_var.get()
             self._refresh_freq_roundtrip()
-            dialog.destroy()
+
+        def apply_and_close():
+            save_chain()
+            window.close()
 
         def defaults():
             """Factory state: every stage OFF, parameters at their defaults.
@@ -12809,37 +13231,26 @@ class RadioApp(ctk.CTk):
                 text_color=COLORS["green"] if ok else COLORS["red"])
 
         bottom = ctk.CTkFrame(dialog, fg_color="transparent")
-        bottom.pack(fill="x", padx=14, pady=(2, 10))
+        bottom.pack(side="bottom", fill="x", padx=14, pady=(2, 2))
         ctk.CTkSwitch(bottom, text="Immediate mode (apply while you move)",
                       variable=immediate_var, onvalue=True, offvalue=False
                       ).pack(side="left")
-        ctk.CTkButton(bottom, text="Close", width=80, height=30,
-                      fg_color=COLORS["accent"],
-                      hover_color=COLORS["accent_hover"],
-                      command=apply_and_close).pack(side="right")
-        ctk.CTkButton(bottom, text="Apply", width=80, height=30,
-                      fg_color=COLORS["bg_hover"],
-                      hover_color=COLORS["border"],
-                      command=commit).pack(side="right", padx=(6, 0))
-        ctk.CTkButton(bottom, text="Defaults", width=90, height=30,
-                      fg_color=COLORS["bg_hover"],
-                      hover_color=COLORS["border"],
-                      command=defaults).pack(side="right", padx=(6, 0))
-        ctk.CTkButton(bottom, text="Test chain", width=100, height=30,
-                      fg_color=COLORS["bg_hover"],
-                      hover_color=COLORS["border"],
-                      command=run_selftest).pack(side="right", padx=(6, 0))
+        window.add_button("Close", apply_and_close, kind="primary", width=80)
+        window.add_button("Apply", commit, kind="ghost", width=80)
+        window.add_button("Defaults", defaults, kind="ghost", width=90)
+        window.add_button("Test chain", run_selftest, kind="ghost", width=100)
 
         # Closing the window must apply too — with Immediate off, the X used
-        # to throw the edits away without a hint.
-        dialog.protocol("WM_DELETE_WINDOW", apply_and_close)
+        # to throw the edits away without a hint. The shared shell runs this
+        # for the X button and for Esc alike.
+        window.set_on_close(save_chain)
 
         show_stage("eq")
         refresh_dots()
         refresh_status()
 
         # Handles the smoke test drives (same contract as the public API).
-        dialog._mc = {
+        window._mc = {
             "panes": panes, "show": show_stage, "sliders": slider_widgets,
             "set": set_slider, "stage_vars": stage_vars,
             "strength": strength_var, "params": chain_params,
@@ -12897,22 +13308,12 @@ class RadioApp(ctk.CTk):
         if not hasattr(self, "audio_player"):
             return
         current = self.audio_player.mic_filters()
-        dialog = ctk.CTkToplevel(self)
-        dialog.title("Mic Filters")
-        dialog.geometry("760x620")
-        dialog.minsize(640, 540)
-        dialog.resizable(True, True)
-        dialog.transient(self)
-
-        # Top bar: title + the Immediate-mode toggle.
-        top = ctk.CTkFrame(dialog, fg_color="transparent")
-        top.pack(fill="x", padx=14, pady=(10, 4))
-        ctk.CTkLabel(top, text="Mic filter chain",
-                     font=ctk.CTkFont(size=13, weight="bold")).pack(
-            side="left")
-        ctk.CTkLabel(top, text="9 native stages · order fixed · sliders are live",
-                     font=ctk.CTkFont(size=9),
-                     text_color=COLORS["text3"]).pack(side="left", padx=(10, 0))
+        window = FreQWindow(
+            self, "Mic Filters",
+            subtitle="9 native stages · order fixed · sliders are live",
+            size=(760, 660), min_size=(640, 580), resizable=(True, True),
+            modal=False)
+        dialog = window.body
         immediate_var = ctk.BooleanVar(
             value=bool(getattr(self, "_mic_filters_immediate", False)))
 
@@ -13076,7 +13477,7 @@ class RadioApp(ctk.CTk):
                 text_color=COLORS["text"],
                 command=lambda s=stage: select(s))
             roww.pack(fill="x", padx=4, pady=2)
-            dot = ctk.CTkLabel(roww, text="●", width=16,
+            dot = ctk.CTkLabel(roww, text="", width=16,
                                font=ctk.CTkFont(size=10),
                                text_color=COLORS["text3"])
             dot.place(relx=1.0, rely=0.5, anchor="e", x=-8)
@@ -13084,7 +13485,7 @@ class RadioApp(ctk.CTk):
 
         # ── Bottom bar: Immediate-mode toggle + Defaults/Apply/Close ──
         btnbar = ctk.CTkFrame(dialog, fg_color="transparent")
-        btnbar.pack(side="bottom", fill="x", padx=14, pady=10)
+        btnbar.pack(side="bottom", fill="x", padx=14, pady=(4, 2))
 
         def toggle_immediate() -> None:
             self._mic_filters_immediate = bool(immediate_var.get())
@@ -13113,7 +13514,7 @@ class RadioApp(ctk.CTk):
             push_stage(e["stage"], e["var"], e["strength"], e["params"])
             refresh_dots()
             self._refresh_mic_filters_status()
-            dialog.destroy()
+            window.close()
 
         apply_btn = ctk.CTkButton(btnbar, text="Apply", width=96,
                                   height=30, command=apply_filters,
@@ -13127,13 +13528,8 @@ class RadioApp(ctk.CTk):
             if state["editor"]:
                 state["editor"]["reset"]()
 
-        ctk.CTkButton(btnbar, text="Defaults", width=96, height=30,
-                      fg_color=COLORS["bg_hover"],
-                      hover_color=COLORS["border"],
-                      command=defaults_clicked).pack(side="right",
-                                                     padx=(0, 8))
-        ctk.CTkButton(btnbar, text="Close", width=88, height=30,
-                      command=dialog.destroy).pack(side="right")
+        window.add_button("Close", window.close, kind="ghost", width=88)
+        window.add_button("Defaults", defaults_clicked, kind="ghost", width=96)
 
         if immediate_var.get():
             apply_btn.pack_forget()   # everything already applies live
@@ -13343,15 +13739,15 @@ class RadioApp(ctk.CTk):
                     on_finish=lambda: self.after(0, self._anthem_resume))
                 if not ok:
                     self._anthem_playing = False
-                    self._show_toast("⚠️ Cannot play anthem file")
+                    self._show_toast("Cannot play anthem file")
                     self._anthem_resume()
                     self.anthem.confirm_played(False)
                     return
                 self._playing = True
                 self._active_source_channel = "anthem"
                 self._apply_mixer_volumes()
-                self.btn_play.configure(text="⏸")
-                self.np_title.configure(text="🇹🇭 National Anthem")
+                self._set_play_icon(True)
+                self.np_title.configure(text="National Anthem")
                 self.np_artist.configure(text="Now playing the national anthem")
                 self._asrun_begin("anthem", title="national anthem", path=filepath,
                                   duration=dur, source_type="file",
@@ -13419,7 +13815,7 @@ class RadioApp(ctk.CTk):
         """Update anthem status in the UI."""
         if hasattr(self, 'anthem_next_label'):
             if state == 'playing':
-                self.anthem_next_label.configure(text=f"🇹🇭 Playing anthem ({period})...", text_color=COLORS["accent"])
+                self.anthem_next_label.configure(text=f"Playing anthem ({period})...", text_color=COLORS["accent"])
             elif state == 'finished':
                 next_time = self.anthem.get_next_play_time()
                 self.anthem_next_label.configure(text=f"Next anthem: {next_time or '—'}", text_color=COLORS["text2"])
@@ -13438,14 +13834,14 @@ class RadioApp(ctk.CTk):
         pauses current playback, plays the anthem, then resumes.
         """
         if self._anthem_playing:
-            self._show_toast("🇹🇭 Anthem is already playing")
+            self._show_toast("Anthem is already playing")
             return
         self._test_anthem_play()
 
     def _test_anthem_play(self) -> None:
         """Force-play the anthem now (for testing)."""
         if self._anthem_playing:
-            self._show_toast("🇹🇭 Anthem is already playing")
+            self._show_toast("Anthem is already playing")
             return
         self._sync_anthem_times()
         if not self.anthem.config.anthem_file:
@@ -13455,7 +13851,7 @@ class RadioApp(ctk.CTk):
             messagebox.showwarning("File not found", f"Anthem file not found:\n{self.anthem.config.anthem_file}")
             return
         if self._channel_factor("anthem") == 0.0:
-            self._show_toast("🇹🇭 Anthem channel is muted in the mixer")
+            self._show_toast("Anthem channel is muted in the mixer")
             return
         # Snapshot the interrupted track BEFORE stopping anything.
         self._anthem_was_playing = self._playing
@@ -13479,15 +13875,15 @@ class RadioApp(ctk.CTk):
                 on_finish=lambda: self.after(0, self._anthem_resume))
             if not ok:
                 self._anthem_playing = False
-                self._show_toast("⚠️ Cannot play anthem file")
+                self._show_toast("Cannot play anthem file")
                 self._anthem_resume()  # restore whatever was playing before
                 return
             self._playing = True
-            self.btn_play.configure(text="⏸")
+            self._set_play_icon(True)
             if streamer.is_streaming:
                 streamer.on_track_change("National Anthem", "", self.anthem.config.anthem_file)
         if hasattr(self, 'anthem_next_label'):
-            self.anthem_next_label.configure(text="🇹🇭 Playing anthem (test)...", text_color=COLORS["accent"])
+            self.anthem_next_label.configure(text="Playing anthem (test)...", text_color=COLORS["accent"])
 
     def _test_anthem_stop(self) -> None:
         """Stop anthem playback and resume normal playback."""
@@ -13587,7 +13983,7 @@ class RadioApp(ctk.CTk):
             self.volume_var.set(duck_vol)
             self.volume_slider.set(duck_vol)
             self._on_volume_change(duck_vol)
-            self.btn_mute.configure(text="🎤")
+            self._set_mute_icon("mic")
             started = False
             try:
                 started = self.audio_player.play_mic_live(
@@ -13599,10 +13995,10 @@ class RadioApp(ctk.CTk):
                 started = False
             if started:
                 self.np_status.configure(
-                    text="🎤 Emergency mic LIVE", text_color=COLORS["green"])
+                    text="Emergency mic LIVE", text_color=COLORS["green"])
             else:
                 self.np_status.configure(
-                    text="⚠ mic unavailable on this engine — music ducked only",
+                    text="mic unavailable on this engine — music ducked only",
                     text_color=COLORS["orange"])
                 log.warning("emergency mic could not open a capture endpoint")
         else:
@@ -13612,7 +14008,7 @@ class RadioApp(ctk.CTk):
             self.volume_var.set(restore_vol)
             self.volume_slider.set(restore_vol)
             self._on_volume_change(restore_vol)
-            self.btn_mute.configure(text="🔊")
+            self._set_mute_icon("volume")
             try:
                 self.audio_player.stop_emergency_mic()
             except Exception:
@@ -13786,7 +14182,7 @@ class RadioApp(ctk.CTk):
                 toast = getattr(self, "_show_toast", None)
                 if toast is not None:
                     self._last_error_toast = now
-                    toast("⚠️ Internal error contained — playback continues",
+                    toast("Internal error contained — playback continues",
                           duration=4000)
         except Exception:
             pass
@@ -14252,31 +14648,18 @@ if __name__ == "__main__":
 
     def _show_update_dialog(app, update_info: UpdateInfo):
         """Show a beautiful update notification dialog."""
-        dialog = ctk.CTkToplevel(app)
-        dialog.title("Update Available")
-        dialog.geometry("480x420")
-        dialog.resizable(False, False)
-        dialog.configure(fg_color=COLORS["bg"])
-        dialog.transient(app)
-        dialog.grab_set()
+        window = FreQWindow(
+            app, "Update Available", icon="rocket",
+            subtitle=(f"FreQ {format_display_version(update_info.version)} "
+                      "is ready to download"),
+            size=(480, 480))
+        dialog = window.body
         
-        # Center on parent
-        app.update_idletasks()
-        x = app.winfo_x() + (app.winfo_width() - 480) // 2
-        y = app.winfo_y() + (app.winfo_height() - 420) // 2
-        dialog.geometry(f"+{x}+{y}")
+        # The shared shell centers every window on its parent already.
         
-        # Header
-        header = ctk.CTkFrame(dialog, fg_color=COLORS["accent"], corner_radius=0, height=80)
-        header.pack(fill="x")
-        header.pack_propagate(False)
+        # The shared header carries the title and the version line.
         
-        ctk.CTkLabel(header, text="🚀  Update Available!",
-                     font=ctk.CTkFont(size=20, weight="bold"),
-                     text_color="#ffffff").pack(pady=(20, 0))
-        ctk.CTkLabel(header, text=f"FreQ {format_display_version(update_info.version)} is now available",
-                     font=ctk.CTkFont(size=12),
-                     text_color=COLORS["text"]).pack(pady=(4, 0))
+
         
         # Content
         content = ctk.CTkFrame(dialog, fg_color="transparent")
@@ -14320,26 +14703,19 @@ if __name__ == "__main__":
         notes_box.insert("1.0", notes_text)
         notes_box.configure(state="disabled")
         
-        # Buttons
-        btn_frame = ctk.CTkFrame(content, fg_color="transparent")
-        btn_frame.pack(fill="x", pady=(5, 0))
+        # Buttons live in the shared footer.
         
         def _open_download():
             open_download_page(update_info.url)
-            dialog.destroy()
+            window.close()
         
         def _skip():
-            dialog.destroy()
+            window.close()
         
-        ctk.CTkButton(btn_frame, text="📥 Download Update", height=36,
-                     fg_color=COLORS["green"], hover_color=COLORS["green_hover"],
-                     text_color="#ffffff", font=ctk.CTkFont(size=12, weight="bold"),
-                     command=_open_download).pack(side="left", expand=True, fill="x", padx=(0, 5))
+        window.add_button("Download Update", _open_download, kind="success",
+                          width=190, default=True, icon="download")
         
-        ctk.CTkButton(btn_frame, text="Maybe Later", height=36,
-                     fg_color=COLORS["bg_hover"], hover_color=COLORS["border"],
-                     text_color=COLORS["text2"], font=ctk.CTkFont(size=12),
-                     command=_skip).pack(side="left", expand=True, fill="x", padx=(5, 0))
+        window.add_button("Maybe Later", _skip, kind="ghost", width=120)
     
     splash.on_complete(_on_splash_done)
 

@@ -1,0 +1,59 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+PASS: the queue panel has a Preview button
+PASS: it is labelled Preview — Preview
+PASS: it is wired to _toggle_preview
+PASS: it is hidden with no selection
+PASS: it appears once a row is selected
+PASS: it sits left of Edit in the same bar
+PASS: Edit is still there too
+PASS: pressing Preview with no selection explains itself — [('info', ('Preview', 'Select a song first.'))]
+PASS: an un-downloaded YouTube row is refused with the Edit hint — [('info', ('Preview', 'This item has no local audio file yet.\nPress Edit to download it first, then preview it here.'))]
+PASS: that hint mentions Edit — [('info', ('Preview', 'This item has no local audio file yet.\nPress Edit to download it first, then preview it here.'))]
+PASS: pressing Preview opens a monitor session — <audio_editor.EditSession object at 0x0000016F44C378C0>
+PASS: the button becomes Stop — 0:00
+PASS: the operator is told what is being previewed — ["Previewing 'Local A'on the monitor"]
+PASS: the monitor position really advances — 56448 → 109368 frames
+PASS: the button shows a running clock — 0:02
+PASS: the ON-AIR player was never started — engine=pygame
+PASS: pressing Stop releases the session
+PASS: the button is back to Preview — Preview
+PASS: the poller is not left armed
+PASS: the short file starts
+PASS: it ends on its own and frees the session
+PASS: the button returns to Preview after the end — Preview
+PASS: the HLS fixture was built
+PASS: pressing Preview on a stream row starts a monitor audition — <audition.MonitorAudition object at 0x0000016F44C36CF0>
+PASS: the live audition really advances — 4.08 → 5.58 s
+PASS: the button shows the audition clock — 0:05
+PASS: the live audition did NOT put the row on air — playing=False idx=-1
+PASS: Stop ends the live audition
+PASS: Stop leaves no feeder thread behind
+PASS: the button is back to Preview — Preview
+PASS: a mic row starts a mic monitor on the monitor device — audition kind=mic
+PASS: its label says MIC — MIC
+PASS: the mic monitor reports elapsed time — 1.01 s
+PASS: the mic audition did not open the on-air route
+PASS: Stop ends the mic monitor
+PASS: a multi-mic segment opens the microphone picker
+PASS: the picker lists the configured mics with their gains — ['1. Mic Alpha   (gain 1)', '2. Mic Beta   (gain 1.5)', 'System default microphone']
+PASS: it also offers the system default microphone — ['1. Mic Alpha   (gain 1)', '2. Mic Beta   (gain 1.5)', 'System default microphone']
+PASS: nothing is monitoring before a choice is made
+PASS: the picker defaults are the item's own microphones — 3
+PASS: picking the second mic monitors that endpoint — [('Speakers (USB Audio)', [('ep-beta', 1.5)])]
+PASS: the button reads MIC after the pick — MIC
+PASS: the picker closed after choosing
+PASS: cancelling the picker starts no monitor — []
+PASS: file preview running before the deselect
+PASS: clearing the selection stops the audition
+PASS: the button hides with the selection
+PASS: live audition running before going on air
+
+  🎵  Now playing: Live feed
+     ⏱️  Duration: 00:00
+     📍  Position: 1/1
+PASS: going on air stops a live audition
+
+==============================================================
+  49/49 checks passed
+==============================================================

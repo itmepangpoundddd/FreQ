@@ -1,0 +1,123 @@
+==============================================================
+  Audio editor smoke — native DSP, undo, monitor, UI
+==============================================================
+
+[native DSP]
+  ok   module exposes Editor + list_devices
+  ok   decoded length
+  ok   decoded rate
+  ok   decoded channels
+  ok   duration property
+  ok   peak of the test tone is -6 dBFS
+  ok   peaks returns two numbers per bucket
+  ok   peaks span the signal
+  ok   gain +4 dB
+  ok   gain -4 dB brings it back
+  ok   normalize reports the applied gain
+  ok   normalize hits -3 dBFS
+  ok   linear fade in ramps up
+  ok   reverse keeps the level
+  ok   delete removes frames
+  ok   insert silence adds frames
+  ok   inserted silence is silent
+  ok   clipboard length
+  ok   paste appends at the end
+  ok   save_wav writes a file
+  ok   saved WAV round-trips the frame count
+  ok   saved WAV keeps 44.1 kHz stereo
+
+[session / undo]
+  ok   fade changes the selection
+  ok   session reports dirty
+  ok   undo restores the fade
+  ok   redo re-applies the fade
+  ok   delete shortens
+  ok   undo delete restores the length
+  ok   redo delete shortens again
+  ok   paste lengthens
+  ok   undo paste removes exactly the paste
+  ok   redo paste re-inserts audio
+  ok   trim keeps only the selection
+  ok   undo trim restores the whole track
+  ok   insert silence lengthens
+  ok   undo insert silence
+  ok   undo gain
+  ok   normalize reaches the target
+  ok   undo normalize
+  ok   undo reverse
+  ok   20 inserts lengthen the track
+  ok   everything undoes back to the original length
+  ok   undo history is bounded
+  ok   undo stack constant holds
+  ok   a pruned history still ends at a valid track
+  ok   save clears dirty
+  ok   save wrote a real WAV
+
+[non-ASCII file names]
+  ok   a Thai-named file is created for the test
+  ok   a Thai-named file loads in the editor
+  ok   a Thai-named export lands on the exact path
+  ok   no mojibake leftovers beside it
+  ok   the exported bytes are a real WAV
+  ok   the Thai-named export re-opens at the same length
+  ok   ASCII exports are unchanged
+
+[monitor device]
+  ok   device list always offers the default
+  ok   device list has names
+  ok   preview starts on the default device
+  ok   preview position advances
+  ok   preview stops
+  ok   empty range is refused
+
+[editor window + queue button]
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  📂  Loaded from radio_queue.freq (51 songs in queue, 52 in library)
+  💾  Saved → radio_queue.freq
+  ok   queue panel has an Edit button
+  ok   Edit button hidden with no selection
+  ok   Edit button appears with a selection
+  ok   Edit button hides again
+  ok   Edit button opens the editor
+  ok   edited audio is linked back to the queue
+  ok   YouTube item resolves its cached audio
+  ok   an un-cached YouTube item has nothing to edit
+  ok   mic segments are refused
+  ok   edited YouTube item now plays from the WAV
+  ok   the YouTube URL is kept as provenance
+  ok   duration follows the edit
+  ok   the queue stores an absolute path
+  ok   Edit downloads an un-played item before opening
+  ok   the Edit button shows the download
+  ok   the editor opens once the audio has landed
+  ok   the Edit button is labelled again
+  ok   a failed download reports instead of opening
+  ok   no editor window after a failed download
+  ok   window drew a waveform
+  ok   monitor dropdown is populated
+  ok   fade curve box offers four shapes
+  ok   time readout is live
+  ok   selection label shows the range
+  ok   Fade Out button processes the selection
+  ok   selection survives a fade
+  ok   Undo button restores it
+  ok   Normalize button hits -1 dBFS
+  ok   Trim keeps only the selection
+  ok   Delete on no selection changes nothing
+  ok   the playhead tick never scans the buffer
+  ok   monitor preview starts for the continuity check
+  ok   preview audio keeps up with the clock while drawing
+  ok   Save reports back to the queue
+  ok   saved file exists
+  ok   saved duration matches the edit
+  ok   original file was not modified
+  ok   titles are made Windows-safe
+  ok   an empty title still yields a name
+  ok   Save (copy) creates the target folder
+  ok   cached saves land in the given folder
+  ok   saved name comes from the title, not the cache hash
+  ok   no illegal characters in the saved name
+
+==============================================================
+  103/103 checks passed
+==============================================================

@@ -1,0 +1,15 @@
+— start BOTH: Go Live + auto air-check —
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  ✅ auto air-check started WHILE streaming
+  ✅ stream is live too — state=2 sent=33,452
+— kill the stream repeatedly; air-check must not care —
+  ✅ survived 9 stream kills with air-check running — 9 kills in 55 s
+  ✅ air-check still recording at the end
+  ✅ stream still recovering (ladder alive) — state=3
+— show ends: stream off → air-check saves itself —
+  ✅ air-check stopped itself when the show ended
+  ✅ recording file exists — aircheck_20261230_0821.wav
+  ✅ recording is a VALID WAV with audio — 2,640,480 frames (55.0s)
+  ✅ no orphaned ffmpeg after combo stop — 0 alive
+
+COMBO PASS ✅

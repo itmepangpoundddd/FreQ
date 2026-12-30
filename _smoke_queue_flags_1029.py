@@ -202,7 +202,7 @@ check("its text is on screen", any("Studio break" in t for t in texts), str(text
 check("its action is on screen",
       any("Stop the rundown" in t for t in texts), str(texts))
 check("the note is not a playable row icon",
-      app._queue_row_icon(app.rq.queue[1]) == "📝",
+      app._queue_row_icon(app.rq.queue[1]) == "note",
       app._queue_row_icon(app.rq.queue[1]))
 
 # the rundown stops where a stop-note sits

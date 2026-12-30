@@ -306,7 +306,7 @@ def main():
         stale = box_text(app)
         check("the box is stale until something refreshes it",
               "autosave = OFF / 123 s" in stale, flat(stale))
-        refresh = find_button(app.tab_settings, "🔄  Refresh preview")
+        refresh = find_button(app.tab_settings, "Refresh preview")
         check("the Refresh preview button is on the Settings tab",
               refresh is not None)
         if refresh is not None:

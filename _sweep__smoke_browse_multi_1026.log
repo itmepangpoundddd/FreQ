@@ -1,0 +1,77 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+PASS: the Add tab has the Browse Audio button
+PASS: its label says it can pick several — Browse Audio (pick several)
+PASS: the button is wired to _pick_file
+  ✅  Added: Track One
+  ✅  Added: Track Two
+  ✅  Added: Track Three
+PASS: the picker is the MULTI-select dialog — ['multi']
+PASS: the single-file dialog is not used — ['multi']
+PASS: the dialog asks for several files (Ctrl/Shift hint) — Select Audio Files (Ctrl/Shift-click for several)
+PASS: the dialog still filters to audio formats — [('Audio files', '*.mp3 *.wav *.ogg *.flac *.m4a *.aac *.wma *.opus'), ('MP3', '
+PASS: all three picked files reach the queue — ['on air', 'Track One', 'Track Two', 'Track Three']
+PASS: each queued item keeps its real file path — ['C:\\Users\\SOCIET~1\\AppData\\Local\\Temp\\browse_audio__odo06zb\\Track One.wav', 'C:\\Users\\SOCIET~1\\AppData\\Local\\Temp\\browse_audio__odo06zb\\Track Two.wav', 'C:\\Users\\SOCIET~1\\AppData\\Local\\Temp\\browse_audio__odo06zb\\Track Three.wav']
+PASS: each queued item is a local file song — ['file', 'file', 'file']
+PASS: a known length is read from the real files — [0.2, 0.2, 0.2]
+PASS: the label summarises the batch — 3 files: Track One +2
+PASS: the toast reports the batch and the queue length — ['Added 3 files  (Queue: 4 songs)']
+  ✅  Added: Track One
+PASS: one picked file still works (bare string from Tk) — ['on air', 'Track One']
+PASS: a single pick is labelled by name — Track One
+PASS: cancelling the dialog adds nothing — 1
+PASS: an empty/garbage answer adds nothing and does not raise — 1
+PASS: 🎲 is ON through the real switch
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 2: Track Two
+  ✅  Inserted at position 2: Track Three
+PASS: 🎲 keeps the item on air in slot 0 — ['on air', 'Track One', 'Track Three', 'Track Two']
+PASS: 🎲 never drops a picked file on or before the item on air — [(0, 'on air'), (1, 'Track One'), (2, 'Track Three'), (3, 'Track Two')]
+PASS: 🎲 scatters all three files into the upcoming queue — ['on air', 'Track One', 'Track Three', 'Track Two']
+PASS: 🎲 says it scattered in the toast — ['Added 3 files  🎲 scattered  (Queue: 4 songs)']
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 1: Track Two
+  ✅  Inserted at position 2: Track Three
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 1: Track Two
+  ✅  Inserted at position 1: Track Three
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 1: Track Two
+  ✅  Inserted at position 1: Track Three
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 2: Track Two
+  ✅  Inserted at position 2: Track Three
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 2: Track Two
+  ✅  Inserted at position 1: Track Three
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 1: Track Two
+  ✅  Inserted at position 3: Track Three
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 1: Track Two
+  ✅  Inserted at position 1: Track Three
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 1: Track Two
+  ✅  Inserted at position 2: Track Three
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 2: Track Two
+  ✅  Inserted at position 2: Track Three
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 1: Track Two
+  ✅  Inserted at position 1: Track Three
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 1: Track Two
+  ✅  Inserted at position 1: Track Three
+  ✅  Inserted at position 1: Track One
+  ✅  Inserted at position 2: Track Two
+  ✅  Inserted at position 2: Track Three
+PASS: 🎲 really randomises the landing order (not a plain append) — 5 distinct orders
+PASS: 🎲 OFF again appends at the end
+  ✅  Added: Track One
+  ✅  Added: Track Two
+  ✅  Added: Track Three
+PASS: with 🎲 OFF the batch is appended in picked order — ['on air', 'Track One', 'Track Two', 'Track Three']
+PASS: the picked files are byte-identical
+PASS: the picker writes nothing next to the audio files — ['Track One.wav', 'Track Three.wav', 'Track Two.wav']
+
+27/27 passed

@@ -656,12 +656,15 @@ def test_mic_segment_dialog() -> None:
     except OSError as err:
         check("[mic-dialog] gui.py readable", False, str(err))
         return
-    # Resize contract (button must never fall off the window again).
+    # Resize contract (button must never fall off the window again) and the
+    # shared window shell (same header, footer and keys as every FreQ window).
     for token, name in (
-        ('dialog.geometry("390x360")', "default size fits quad-mic rows"),
-        ("dialog.minsize(340, 280)", "resizable with a sane floor"),
-        ("dialog.resizable(True, True)", "user may resize"),
-        ("dialog_btnbar.pack(side=\"bottom\"", "Add button locked to the bottom"),
+        ('self, "Add Mic Segment", icon="mic"',
+         "built on the shared window shell"),
+        ("size=(390, 470), min_size=(340, 330), resizable=(True, True)",
+         "default size fits quad-mic rows, resizable with a floor"),
+        ('window.add_button("Add to Queue", add_item, kind="success"',
+         "Add button lives in the shared footer (never off-screen)"),
         ("dialog_body = ctk.CTkScrollableFrame", "form rows scroll"),
     ):
         check(f"[mic-dialog] {name}", token in gui_src)
@@ -946,7 +949,7 @@ def test_broadcast_readiness_tools() -> None:
         ("def _run_broadcast_check", "check runner wired"),
         ("def _open_mic_doctor", "Mic Doctor dialog wired"),
         ("STRICTLY read-only", "check documented as mutating nothing"),
-        ('text="▶ Run broadcast check"', "check button in Settings"),
+        ('text="Run broadcast check"', "check button in Settings"),
         ('Mic Doctor — test every mic', "doctor button in Settings"),
         ("nac.Capture(endpoint=eid or None)",
          "doctor probes each mic in an ISOLATED capture (never live sessions)"),
@@ -1165,8 +1168,8 @@ def test_queue_filter_button() -> None:
         ('getattr(song, "source", "") == "mic"',
          "mic rows route to the native chain dialog"),
         ("def _open_song_filters", "song Filters dialog wired"),
-        ('dialog.title(f"Filters for \'{title}\'")',
-         "OBS-style 'Filters for …' title"),
+        ('''self, f"Filters for '{title}'"''',
+         "OBS-style 'Filters for …' window title"),
         ("self.audio_player.set_eq(b, m, t)",
          "song dialog drives the real EQ API"),
         ("self.audio_player.set_auto_gain(",
@@ -1326,7 +1329,7 @@ def test_native_aircheck_stream_modules() -> None:
          "on-air mic hint fallback when the engine call is unavailable"),
         # ── Master Broadcast Chain (0926.2 P1) ──
         ("def _open_master_chain", "master chain dialog exists"),
-        ('text="⚙ Configure Master Chain…"',
+        ('text="Configure Master Chain…"',
          "dialog reachable from the settings page"),
         ("self.audio_player.set_master_chain(",
          "dialog commits through the player bridge"),
@@ -1474,7 +1477,7 @@ def test_asrun_log() -> None:
     for token, name in (
         ("from asrun import", "module imported by the app"),
         ("def _build_asrun_tab", "As-run tab built"),
-        ('("As-run", "🧾")', "tab sits in the ON AIR group"),
+        ('("As-run", "receipt")', "tab sits in the ON AIR group"),
         ("self.asrun = AsRunLog(enabled=False", "created OFF before the UI"),
         ("def _asrun_begin", "begin hook exists"),
         ("def _asrun_end_active", "end hook exists"),
@@ -1584,8 +1587,8 @@ def test_playlist_new_import() -> None:
         check("[playlist] sources readable", False, str(err))
         return
     for token, name in (
-        ('text="🆕 New"', "the New button is on the toolbar"),
-        ('text="📥 Import"', "the Import button is on the toolbar"),
+        ('text="New"', "the New button is on the toolbar"),
+        ('text="Import"', "the Import button is on the toolbar"),
         ("command=self._new_playlist", "New button is wired"),
         ("command=self._import_playlist", "Import button is wired"),
         ("def _new_playlist", "New handler exists"),

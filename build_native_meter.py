@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parent
 VCVARS = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat")
 SOURCES = ("native_audio_meter.cpp", "native_audio_output.cpp", "native_audio_render.cpp",
            "native_audio_decode.cpp", "native_audio_capture.cpp", "native_audio_stream.cpp",
-           "native_aircheck.cpp", "native_stream.cpp", "native_editor.cpp")
+           "native_aircheck.cpp", "native_stream.cpp", "native_editor.cpp",
+           "native_uirender.cpp")
 
 def main() -> None:
     parser = argparse.ArgumentParser(
@@ -45,7 +46,7 @@ def main() -> None:
     suffix = sysconfig.get_config_var("EXT_SUFFIX")
     for stem in ("native_audio_meter", "native_audio_output", "native_audio_render",
                  "native_audio_decode", "native_audio_capture", "native_audio_stream",
-                 "native_editor", "native_aircheck", "native_stream"):
+                 "native_editor", "native_uirender", "native_aircheck", "native_stream"):
         output = ROOT / f"{stem}{suffix}"
         print(f"Building {output.name} ...")
         # Absolute path: a bare filename after `cmd /c` is resolved against

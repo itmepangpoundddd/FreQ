@@ -17,9 +17,11 @@ import json
 import socket
 import threading
 import time
+from pathlib import Path
 from typing import Optional, Callable
 
-from flask import Flask, jsonify, render_template_string, request
+from flask import (Flask, jsonify, render_template_string, request,
+                   send_file)
 
 
 # ═══════════════════════════════════════════════
@@ -378,6 +380,289 @@ LIVELAN_HTML = """
 """
 
 
+# ═══════════════════════════════════════════
+# Studio screen — the control-room display, on any browser in the building
+# ═══════════════════════════════════════════
+
+STUDIO_PAGE_HTML = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreQ Studio Display</title>
+<style>
+  :root { --bg:#05070b; --card:#131920; --text:#e8edf4; --text2:#8b95a5;
+          --text3:#4e5769; --accent:#58a6ff; --green:#3fb950;
+          --orange:#d29922; --red:#f85149; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--bg); color:var(--text); min-height:100vh;
+         font-family:-apple-system,'Segoe UI',Roboto,sans-serif;
+         display:flex; flex-direction:column; gap:clamp(12px,1.6vw,20px);
+         padding:clamp(14px,2vw,26px); }
+  header { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  .station { font-size:clamp(20px,2.4vw,30px); font-weight:800; color:var(--accent); }
+  .sub { color:var(--text3); font-size:clamp(11px,1vw,13px); letter-spacing:.08em;
+         text-transform:uppercase; }
+  .spacer { flex:1; }
+  .clock { font-size:clamp(30px,4.4vw,54px); font-weight:800;
+           font-variant-numeric:tabular-nums; }
+  .date { color:var(--text3); font-size:clamp(11px,1vw,13px); }
+  #logo { max-height:34px; width:auto; display:none; border-radius:6px; }
+  .air { display:flex; align-items:center; gap:10px; padding:8px 18px;
+         border-radius:12px; border:2px solid #5a1a1f; background:#3a1013;
+         color:var(--text3); font-weight:800; letter-spacing:.04em;
+         font-size:clamp(16px,1.6vw,22px); }
+  .air.on { background:#5c1116; border-color:#ff2d3f; color:#fff; }
+  .dot { width:12px; height:12px; border-radius:50%; background:#7a2a30; }
+  .air.on .dot { background:#ff2d3f; animation:pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity:.25 } }
+  .card { background:var(--card); border-radius:16px; padding:clamp(16px,2vw,28px); }
+  .label { color:var(--text3); font-size:clamp(10px,.9vw,12px); letter-spacing:.12em;
+           text-transform:uppercase; }
+  h1 { font-size:clamp(28px,5vw,64px); line-height:1.05; margin-top:8px; font-weight:800; }
+  .artist { color:var(--text2); font-size:clamp(15px,1.8vw,24px); margin-top:6px; }
+  .bar { height:10px; border-radius:6px; background:#1a2230; margin-top:18px;
+         overflow:hidden; }
+  .fill { height:100%; width:0; background:var(--accent); transition:width .3s linear; }
+  .times { display:flex; justify-content:space-between; color:var(--text2);
+           margin-top:8px; font-size:clamp(13px,1.4vw,18px);
+           font-variant-numeric:tabular-nums; }
+  .bottom { display:grid; grid-template-columns:1fr 420px; gap:clamp(12px,1.4vw,18px); }
+  @media (max-width:760px) { .bottom { grid-template-columns:1fr; } }
+  .next-title { font-size:clamp(18px,2.2vw,30px); font-weight:700; margin-top:8px; }
+  .next-sub { color:var(--text2); font-size:clamp(12px,1.2vw,16px); margin-top:4px; }
+  .vu { display:flex; flex-direction:column; justify-content:center; gap:12px; }
+  .vurow { display:flex; align-items:center; gap:10px; }
+  .vurow span { color:var(--text3); font-size:12px; width:12px; }
+  .track { flex:1; height:16px; border-radius:4px; background:#10151d; overflow:hidden; }
+  .track i { display:block; height:100%; width:0; background:var(--green);
+             transition:width .12s linear; }
+  .note { color:var(--orange); font-size:13px; min-height:16px; }
+</style>
+</head>
+<body>
+<header>
+  <img id="logo" alt="">
+  <div class="station" id="station">FreQ</div>
+  <div class="sub" id="status">Studio Display</div>
+  <div class="spacer"></div>
+  <div class="date" id="date"></div>
+  <div class="clock" id="clock">--:--:--</div>
+  <div class="air" id="air"><span class="dot"></span><span id="airText">OFF AIR</span></div>
+</header>
+
+<div class="card">
+  <div class="label">Now playing</div>
+  <h1 id="title">&mdash;</h1>
+  <div class="artist" id="artist"></div>
+  <div class="bar"><div class="fill" id="fill"></div></div>
+  <div class="times"><span id="elapsed">0:00</span><span id="remaining">&mdash;</span></div>
+</div>
+
+<div class="bottom">
+  <div class="card">
+    <div class="label">Next up</div>
+    <div class="next-title" id="next">&mdash;</div>
+    <div class="next-sub" id="nextSub"></div>
+  </div>
+  <div class="card vu">
+    <div class="vurow"><span>L</span><div class="track"><i id="vl"></i></div></div>
+    <div class="vurow"><span>R</span><div class="track"><i id="vr"></i></div></div>
+    <div class="note" id="note"></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let failures = 0;
+function fmt(sec) {
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0')
+           : m + ':' + String(s).padStart(2, '0');
+}
+function toDb(x) {
+  const v = Number(x) || 0;
+  return v <= 0 ? 0 : Math.max(0, Math.min(100, ((20 * Math.log10(v) + 60) / 60) * 100));
+}
+function levelColor(x) {
+  const v = Number(x) || 0;
+  const d = v <= 0 ? -60 : 20 * Math.log10(v);
+  return d >= -3 ? 'var(--red)' : (d >= -12 ? 'var(--orange)' : 'var(--green)');
+}
+async function tick() {
+  try {
+    const r = await fetch('/api/studio', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const s = await r.json();
+    failures = 0;
+    $('station').textContent = s.station || 'FreQ';
+    const logo = $('logo');
+    if (s.logo) {
+      const src = '/studio/logo?t=' + Math.floor(Date.now() / 60000);
+      if (logo.getAttribute('src') !== src) logo.src = src;
+      logo.style.display = 'block';
+    } else {
+      logo.style.display = 'none';
+    }
+    $('status').textContent = s.status || 'Studio Display';
+    $('clock').textContent = s.clock || '--:--:--';
+    $('date').textContent = s.date || '';
+    $('title').textContent = s.title || '\u2014';
+    $('artist').textContent = s.artist || '';
+    $('next').textContent = s.next_title || '\u2014';
+    $('nextSub').textContent = s.next_sub || '';
+    const on = !!s.on_air;
+    $('air').classList.toggle('on', on);
+    $('airText').textContent = on ? 'ON AIR' : 'OFF AIR';
+    const dur = Number(s.duration) || 0, pos = Number(s.position) || 0;
+    $('fill').style.width = dur > 0 ? Math.min(100, (pos / dur) * 100) + '%' : '0%';
+    $('elapsed').textContent = fmt(pos);
+    $('remaining').textContent = dur > 0 ? '-' + fmt(dur - pos) : '\u2014';
+    const lv = Array.isArray(s.levels) ? s.levels : [0, 0];
+    $('vl').style.width = toDb(lv[0]) + '%';
+    $('vr').style.width = toDb(lv[1]) + '%';
+    $('vl').style.background = levelColor(lv[0]);
+    $('vr').style.background = levelColor(lv[1]);
+    $('note').textContent = (toDb(lv[0]) + toDb(lv[1]) < 1) ? 'Silence' : '';
+  } catch (e) {
+    failures += 1;
+    if (failures >= 3) $('note').textContent = 'No connection to FreQ';
+  }
+}
+tick();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
+"""
+
+
+REPORT_PAGE_HTML = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreQ report — {{ report.date or 'no day' }}</title>
+<style>
+  :root { --bg:#0a0e14; --card:#131920; --line:#262d38; --text:#e8edf4;
+          --text2:#8b95a5; --text3:#4e5769; --accent:#58a6ff; --green:#3fb950;
+          --orange:#d29922; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--bg); color:var(--text); padding:22px;
+         font-family:-apple-system,'Segoe UI',Roboto,sans-serif; }
+  header { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap;
+           margin-bottom:18px; }
+  .brand { font-size:24px; font-weight:800; color:var(--accent); }
+  .sub { color:var(--text3); font-size:13px; text-transform:uppercase;
+         letter-spacing:.08em; }
+  .spacer { flex:1; }
+  .chip { color:var(--text2); text-decoration:none; border:1px solid var(--line);
+          padding:6px 12px; border-radius:8px; font-size:12px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+           gap:12px; margin-bottom:16px; }
+  .card { background:var(--card); border-radius:12px; padding:14px 16px; }
+  .card span { color:var(--text3); font-size:11px; text-transform:uppercase;
+               letter-spacing:.1em; }
+  .card b { display:block; font-size:26px; margin:4px 0 2px; }
+  .card small { color:var(--text2); font-size:12px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr));
+          gap:12px; margin-bottom:16px; }
+  .panel { background:var(--card); border-radius:12px; padding:14px 16px;
+           margin-bottom:12px; }
+  h2 { font-size:12px; color:var(--text3); text-transform:uppercase;
+       letter-spacing:.1em; margin-bottom:8px; }
+  ol { list-style:none; }
+  ol li { display:flex; gap:10px; align-items:baseline; padding:3px 0;
+          font-size:14px; }
+  ol li span { flex:1; }
+  ol li b { color:var(--accent); }
+  ol li small { color:var(--text3); }
+  .muted { color:var(--text3); font-size:13px; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th { text-align:left; color:var(--text3); font-weight:600; font-size:11px;
+       text-transform:uppercase; letter-spacing:.06em;
+       border-bottom:1px solid var(--line); padding:6px 8px; }
+  td { padding:5px 8px; border-bottom:1px solid #1b222c; }
+  tr.open td { color:var(--green); }
+  footer { color:var(--text3); font-size:12px; margin-top:14px; }
+  footer a { color:var(--text2); margin-right:10px; text-decoration:none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">FreQ</div>
+  <div class="sub">Daily report · {{ report.date or 'no day' }}</div>
+  <div class="spacer"></div>
+  <a class="chip" href="/studio">Studio screen</a>
+</header>
+
+<section class="cards">
+  <div class="card"><span>Aired</span><b>{{ report.aired }}</b>
+    <small>{{ report['items'] }} items</small></div>
+  <div class="card"><span>Music</span><b>{{ report.music_items }}</b>
+    <small>{{ report.unique_artists }} artists · {{ report.unique_titles }} titles</small></div>
+  <div class="card"><span>Talk (mic)</span><b>{{ report.talk_items }}</b>
+    <small>{{ report.talk_seconds|round(0)|int }} s</small></div>
+  <div class="card"><span>Skipped</span><b>{{ report.skipped }}</b>
+    <small>{{ report.cut_short }} cut short</small></div>
+</section>
+
+<section class="grid">
+  <div class="panel">
+    <h2>Most played artists</h2>
+    {% if report.top_artists %}
+    <ol>{% for a in report.top_artists %}<li><span>{{ a.artist }}</span>
+      <b>{{ a.plays }}×</b><small>{{ a.aired }}</small></li>{% endfor %}</ol>
+    {% else %}<p class="muted">Nothing aired on this day.</p>{% endif %}
+  </div>
+  <div class="panel">
+    <h2>Repeated songs</h2>
+    {% if report.repeats %}
+    <ol>{% for r in report.repeats %}<li><span>{{ r.title }}</span>
+      <b>{{ r.plays }}×</b></li>{% endfor %}</ol>
+    {% else %}<p class="muted">No song played twice.</p>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <h2>What aired</h2>
+  {% if report.rows %}
+  <table>
+    <thead><tr><th>#</th><th>Start</th><th>Kind</th><th>Title</th>
+      <th>Artist</th><th>Length</th><th>Ended</th></tr></thead>
+    <tbody>
+    {% for r in report.rows[:200] %}
+      <tr{% if r.open %} class="open"{% endif %}>
+        <td>{{ r.seq }}</td>
+        <td>{{ r.start[11:19] }}</td>
+        <td>{{ r.kind_label }}</td>
+        <td>{{ r.title }}</td>
+        <td>{{ r.artist }}</td>
+        <td>{{ r.duration_text }}</td>
+        <td>{{ r.ended_why or '—' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if report.rows|length > 200 %}
+    <p class="muted">Showing the first 200 rows — the CSV has all of them.</p>
+  {% endif %}
+  {% else %}<p class="muted">Nothing was logged for this day.</p>{% endif %}
+</section>
+
+<footer>
+  <a href="/report.csv?date={{ report.date }}">Download CSV</a>
+  <a href="/api/report?date={{ report.date }}">JSON</a>
+  {% for d in days %}<a href="/report?date={{ d }}">{{ d }}</a>{% endfor %}
+</footer>
+</body>
+</html>
+"""
+
+
 class LiveLAN:
     """LiveLAN remote control server for FreQ (like vMix LiveLan)."""
     
@@ -457,6 +742,116 @@ class LiveLAN:
             except Exception as e:
                 return jsonify({"error": str(e)}), 500
         
+        # ── Studio screen (Release 2026.1121.1) ──
+        # The control-room display, readable from ANY browser on the LAN:
+        # a tablet next to the desk, a TV in the studio, the PC in the
+        # programme office. Read-only — GET only, no playback routes here.
+        @self.flask_app.route("/studio")
+        def studio_page():
+            return (render_template_string(STUDIO_PAGE_HTML),
+                    {"Cache-Control": "no-store"})
+
+        @self.flask_app.route("/api/studio")
+        def studio_api():
+            payload = {
+                "station": "FreQ", "clock": "", "date": "",
+                "title": "", "artist": "", "position": 0.0,
+                "duration": 0.0, "on_air": False, "status": "",
+                "next_title": "", "next_sub": "", "levels": None,
+                "live": False,
+            }
+            try:
+                from studio_display import (clean_station_name, load_studio_prefs,
+                                            resolve_logo_file)
+                prefs = load_studio_prefs()
+                payload["station"] = clean_station_name(prefs.get("station"))
+                payload["logo"] = bool(resolve_logo_file(prefs.get("logo")))
+            except Exception:
+                pass
+            try:
+                payload["clock"] = time.strftime("%H:%M:%S")
+                payload["date"] = time.strftime("%a %d %b %Y")
+            except Exception:
+                pass
+            # The same snapshot the desktop window shows: one source of truth,
+            # so the TV in the studio and the screen at the desk cannot drift.
+            provider = getattr(self.app_instance, "_studio_state", None)
+            if callable(provider):
+                try:
+                    state = provider() or {}
+                except Exception:
+                    state = {}
+                if isinstance(state, dict):
+                    for key in ("title", "artist", "position", "duration",
+                                "on_air", "status", "next_title", "next_sub",
+                                "levels", "live"):
+                        if key in state:
+                            payload[key] = state[key]
+            levels = payload.get("levels")
+            if isinstance(levels, (list, tuple)) and len(levels) == 2:
+                try:
+                    payload["levels"] = [float(levels[0]), float(levels[1])]
+                except (TypeError, ValueError):
+                    payload["levels"] = None
+            else:
+                payload["levels"] = None
+            return jsonify(payload), {"Cache-Control": "no-store"}
+
+        @self.flask_app.route("/studio/logo")
+        def studio_logo():
+            """The station's logo copy — the only picture this server serves."""
+            try:
+                from studio_display import (load_studio_prefs, resolve_logo_file,
+                                            studio_prefs_path)
+                folder = studio_prefs_path().parent.resolve()
+                resolved = resolve_logo_file(load_studio_prefs().get("logo"))
+                path = Path(str(resolved or ""))
+                if not path.is_file():
+                    return ("", 404)
+                # send_file() resolves a relative path against the app root,
+                # so hand it the absolute file inside OUR folder only.
+                absolute = path.resolve()
+                if absolute.parent != folder:
+                    return ("", 404)
+                return send_file(str(absolute), max_age=0)
+            except Exception:
+                return ("", 404)
+
+        # ── Daily report (Release 2026.1121.1) ──
+        # Read-only views of the as-run log: totals, top artists, repeats and
+        # every row, for the station's own records (and for the inspector).
+        @self.flask_app.route("/report")
+        def report_page():
+            from daily_report import build_report
+            log = getattr(self.app_instance, "asrun", None)
+            report = build_report(log, request.args.get("date") or None)
+            try:
+                days = list(log.dates())[-14:][::-1]
+            except Exception:
+                days = []
+            return (render_template_string(REPORT_PAGE_HTML, report=report,
+                                           days=days),
+                    {"Cache-Control": "no-store"})
+
+        @self.flask_app.route("/api/report")
+        def report_api():
+            from daily_report import build_report
+            log = getattr(self.app_instance, "asrun", None)
+            report = build_report(log, request.args.get("date") or None)
+            return jsonify(report), {"Cache-Control": "no-store"}
+
+        @self.flask_app.route("/report.csv")
+        def report_csv():
+            from daily_report import build_report, to_csv
+            log = getattr(self.app_instance, "asrun", None)
+            report = build_report(log, request.args.get("date") or None)
+            name = f"freq-asrun-{report.get('date') or 'day'}.csv"
+            return (to_csv(report), {
+                "Content-Type": "text/csv; charset=utf-8",
+                "Cache-Control": "no-store",
+                "Content-Disposition": f"attachment; filename={name}",
+            })
+
         @self.flask_app.route("/api/toggle", methods=["POST"])
         def toggle():
             if self.app_instance:

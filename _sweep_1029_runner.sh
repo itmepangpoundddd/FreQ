@@ -28,7 +28,11 @@ for suite in \
   _smoke_audio_editor_1027.py _smoke_preview_1029.py \
   _smoke_browse_multi_1026.py \
   _smoke_stream_m3u8_1029.py _smoke_queue_flags_1029.py \
-  _smoke_studio_1029.py \
+  _smoke_studio_1029.py _smoke_studio_web_1121.py \
+  _smoke_autodj_1121.py _smoke_autodj_ui_1121.py \
+  _smoke_window_shell_1121.py _smoke_daily_report_1121.py \
+  _smoke_uirender_1121.py _smoke_icons_1121.py \
+  _smoke_playerbar_next_1121.py _smoke_playerbar_pills_1121.py \
   _smoke_dual_0927.py _smoke_heal_0928.py \
   _smoke_select_1017.py _smoke_marker_0926.py _smoke_split_0928.py \
   _smoke_queue_nav_1018.py _smoke_wheel_1017.py _smoke_freq_roundtrip_1017.py \

@@ -1,0 +1,19 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+PASS: it adds exactly the number asked for — 5
+PASS: asking for none adds nothing
+PASS: an empty library adds nothing
+PASS: mic rows, note lines and live streams are never picked — ['Real']
+PASS: the same song is never added twice — 12 picks, 12 unique
+PASS: picks are copies, not the library's own objects — ids differ from the library
+PASS: an artist keeps its gap (no two in a row with gap 1) — ['Alpha', 'Beta', 'Alpha', 'Beta', 'Alpha', 'Beta']
+PASS: a gap of two really keeps two songs between repeats — ['Artist 1', 'Artist 2', 'Artist 3', 'Artist 4', 'Artist 0', 'Artist 1']
+PASS: songs already queued or just played are skipped — 6 picks, none blocked
+PASS: a tiny library still produces a rundown — 1
+PASS: fill_queue appends to the queue — queue 5
+PASS: the library does not grow (one copy of each song) — 20
+PASS: the item on air keeps its place — 0
+PASS: every added row is queued and unflagged — [('QUEUED', False), ('QUEUED', False)]
+PASS: the same seed gives the same rundown — ['Song 18', 'Song 16', 'Song 12']
+PASS: shuffle off follows library order — ['Song 1', 'Song 2', 'Song 3', 'Song 4']
+
+16/16 checks passed

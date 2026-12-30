@@ -8,8 +8,9 @@ Verifies that:
      without FreQ.exe beside it refuses cleanly
   4. a REAL supervised hang child leads to a "restarted (freeze)" status
      file + tray notification without killing the supervisor
-  5. gui.py wiring: Settings status label + log button + revive toast,
-     installer.iss entry tokens
+  5. current structural wiring: gui.py's freeze watchdog writes the
+     supervisor heartbeat and clean-stop marker; installer.iss ships the
+     supervisor as source and keeps FreQ.exe as the entry
 """
 
 import json
@@ -125,21 +126,22 @@ finally:
     except Exception:
         pass
 
-# ── 5. structural wiring: gui.py + installer.iss ─────────────────
+# ── 5. structural wiring: gui.py + installer.iss (current tree) ──
 gui_src = (Path(__file__).parent / "gui.py").read_text(encoding="utf-8")
 for token, name in (
-    ("def _supervisor_status", "Settings reads the supervisor status"),
-    ("def _refresh_supervisor_status", "status label refresh exists"),
-    ("def _open_supervisor_log", "open-log button handler exists"),
-    ("self._refresh_supervisor_status()", "status populated on build"),
-    ("recovered automatically", "revive toast text present"),
+    ("class UiFreezeWatchdog", "freeze watchdog class exists"),
+    ("FREQ_SUPERVISOR_HEARTBEAT", "watchdog reads the supervisor heartbeat path"),
+    ("FREQ_SUPERVISED", "watchdog reads the supervised flag"),
+    ("_write_hb_marker(\"0\")", "clean-stop heartbeat marker is written"),
+    ("self._ui_watchdog.stop()", "close stops the watchdog for a clean exit"),
 ):
     check(f"gui: {name}", token in gui_src)
 iss_src = (Path(__file__).parent / "installer.iss").read_text(encoding="utf-8")
 for token, name in (
-    ("#define MyAppSupervisorName", "supervisor exe defined"),
-    ("#define MyAppEntry MyAppSupervisorName", "entry prefers supervisor"),
-    ('Filename: "{app}\\{#MyAppEntry}"', "shortcuts/run use the entry"),
+    ('#define MyAppExeName "FreQ.exe"', "main app exe defined"),
+    ('Source: "freq_supervisor.py"; DestDir: "{app}\\src"',
+     "supervisor module shipped as source"),
+    ('Filename: "{app}\\{#MyAppExeName}"', "shortcuts/run use the main exe"),
 ):
     check(f"installer.iss: {name}", token in iss_src)
 

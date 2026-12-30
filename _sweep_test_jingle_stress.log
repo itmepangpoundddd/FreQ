@@ -1,0 +1,73 @@
+WASAPI engine is not running — refusing start for C:\Users\SOCIET~1\AppData\Local\Temp\freq_jingle_tcem86sh\song_rec.mp3
+WASAPI start failed for C:\Users\SOCIET~1\AppData\Local\Temp\freq_jingle_tcem86sh\song_rec.mp3 — recovering the playback engine
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+
+=== Jingle stress suite — engine: wasapi ===
+
+── [1] Native use_file/stop_source storm ×500 ──
+  ✅ [storm] render_start
+  ✅ [storm] 500 start/clear cycles — 1.5s
+  ✅ [storm] engine still running
+
+── [1b] 48k/22k/96k decode must actually FEED audio ──
+  ✅ [flow] render_start
+  ✅ [flow 48000Hz] decoder produced frames — decoded=58212
+  ✅ [flow 48000Hz] audio reached the ring — buffered=21168
+  ✅ [flow 22050Hz] decoder produced frames — decoded=57771
+  ✅ [flow 22050Hz] audio reached the ring — buffered=20727
+  ✅ [flow 96000Hz] decoder produced frames — decoded=57330
+  ✅ [flow 96000Hz] audio reached the ring — buffered=20286
+  ✅ [flow 44100Hz] decoder produced frames — decoded=57771
+  ✅ [flow 44100Hz] audio reached the ring — buffered=20727
+  ✅ [flow] missing file rejected
+  ✅ [flow] engine alive after rejection
+
+── [1c] Mixed-rate start/clear storm ×200 (heap stress) ──
+  ✅ [mixstorm] render_start
+  ✅ [mixstorm] 200 mixed-rate cycles
+  ✅ [mixstorm] engine still running
+
+── [7] Native use_pipe start/stop storm ×60 ──
+  ✅ [pipe] 60 pipe start/clear cycles
+
+── [seek] source_seek_flush storm ──
+  ✅ [seek] use_file
+  ✅ [seek] 300 flush seeks survive — 0.7s
+  ✅ [seek] source feeds after storm — fed=47187
+  ✅ [seek] engine still running
+
+── [seek] player-level waveform storm ──
+  ✅ [seek] initial play
+  ✅ [seek] 60 rapid seeks — still playing
+  ✅ [seek] position advances after storm — 35.00 -> 35.98
+
+── [mic] emergency mix-in API ──
+  ✅ [mic] active after start
+  ✅ [mic] 30 start/stop cycles
+  ✅ [mic] engine healthy after mic cycles
+  ✅ [mic] 60 dual/single start-stop cycles
+  ✅ [mic] engine healthy after dual storm
+
+── [2] Player play/stop jingle storm ×150 ──
+  ✅ [storm] 150 play/stop cycles
+  ✅ [storm] player idle after storm
+  ✅ [storm] playback works after storm — pos=0.44s
+
+── [3] Manual jingle flow (play → stop → resume) ×30 ──
+  ✅ [flow] all play_file calls succeeded
+  ✅ [flow] resume produces audible position — 15 resumes
+  ✅ [flow] jingle EOF callback fires
+
+── [4] Auto jingle every-N-songs cycle ×12 ──
+  ✅ [auto] 12 song→jingle cycles clean
+
+── [5] Jingle while crossfade is armed ×10 ──
+  ✅ [cf] jingle interrupts armed crossfade cleanly
+  ✅ [cf] no stale crossfade state — active=False armed=False
+
+── [6] Engine recovery / fallback ──
+  ✅ [recovery] playback survives engine stop — engine=wasapi
+  ✅ [recovery] jingle plays after recovery
+
+==================================================
+Results: 41/41 passed

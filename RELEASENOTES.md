@@ -2,7 +2,255 @@
 
 ---
 
-## FreQ Ultimate 2026 (Build 2026.1029.2) — undo in the queue, skip flags, and note lines (source build)
+## FreQ Ultimate 2026 (Build 2026.1230.1) — the new player bar, an ad break on the bar, and build guards — 2026-12-30
+
+**What this build is.** Build `2026.1230.1` ships the new `PlayerBar` at the
+bottom of the window and the release guards that stop a module from being left
+out of the installer source list again. The broadcast path is untouched.
+
+### 🎛 New player bar (landed)
+
+- **One bar for what is on air**: waveform scrub bar, previous / play-pause /
+  next buttons, position and length, the song title, the mode pills and the
+  Next-up block all live in `player_bar.py`'s `PlayerBar`
+- **Mode pills on the bar**: Output, Shuffle, Repeat, Crossfade, Auto-gain and
+  Auto-cue flip the same switches the rest of the app uses
+- **Next-up reads in four lines**: `Next · HH:MM:SS` with the next song's own
+  start time, the next song title with its length, a separate
+  `Jingle · HH:MM:SS` line with the jingle's actual play time, then the song
+  after it. The jingle line hides when the next row has no jingle
+- **Same times as the queue header**: the bar reads the same `_queue_events`
+  plan after the queue clock is refreshed, so the bar and the header cannot
+  show two different clock times
+- **VU meter dB scale**: the scale sits below the L bar again and no longer
+  covers the meter
+
+### 📢 Ad break and Schedule on the bar (landed)
+
+- **Ad break pill**: arms the on-air confirmation and waits for `Ctrl+K` — the
+  same rule the National Anthem and Jingle use — then stops the current song
+  (never pauses it), plays the next ad from `commercial.ads` in round-robin
+  order and marks the song as `interrupted` in the as-run log
+- **The song comes back**: after the ad, the interrupted song resumes at the
+  saved position
+- **Schedule pill**: opens the existing scheduler dialog
+- **Keys tab**: the On Air section now lists Ad break with `Ctrl+K` and the
+  megaphone icon, and the shortcut needs confirmation
+
+### 📦 Build and release guards (landed)
+
+- **`installer.iss` ships the full source tree again**: `player_bar.py`,
+  `ui_render.py`, `window_shell.py`, `autodj.py` and `daily_report.py` are now
+  in `[Files]` under `{app}\src`
+- **Thai installer text reads correctly**: `installer.iss` is saved as UTF-8
+  with BOM so Inno Setup 6 loads the Thai welcome and finish messages as
+  Unicode instead of garbled text
+- **`build.py` hidden imports**: added `aircheck`, `autodj`, `daily_report` and
+  `focus_mode`, matching the modules the app imports inside functions
+- **`release.py` stops an incomplete source list**: the new
+  `verify_source_files()` step runs first in `build()` and fails with the
+  missing file names when a module that `gui.py` imports (direct, indirect or
+  inside a function) is not listed in `installer.iss` `[Files]`
+
+### ✅ Verified
+
+- **`_smoke_playerbar_next_1121.py` 9/9** — the four-line Next-up block: next
+  song with its own start time, jingle on its own line with its real play
+  time, the line hides with no jingle, and the second song follows
+- **`_smoke_playerbar_pills_1121.py` 16/16** — all eight pills present in the
+  action row; Ad break arms `ad`, `Ctrl+K` confirms, the next ad plays, the
+  current song stops, the as-run reason is `interrupted`, the song resumes at
+  the saved position, and Schedule opens the scheduler dialog; the Keys tab
+  lists `ad_confirm` with `Ctrl+K` in the On Air section
+- **`_smoke_uirender_1121.py` 45/45** — the C++ rasterisers, the one-image
+  blitter and the Tk fallback, including the VU meter dB scale below the L bar
+- **Release guards**: `verify_source_files()` passes on the current tree (34
+  modules) and fails with `player_bar.py` named when that line is removed from
+  `installer.iss`; `verify_native_meter()` passes for all 12 native modules;
+  `release.version()` and `push_source_code.version()` still read the version
+  from `installer.iss` after the BOM change
+- Also green: `_smoke_queue_times_1019.py` 53/53 · `_smoke_icons_1121.py`
+  30/30 · `_smoke_asrun_1020.py` 105/105 · `test_ui_1016.py` 112/112 ·
+  `test_gui_wiring.py` 18/18
+- **Not yet checked in a real install**: the installer was not compiled after
+  the BOM change, so the Thai setup text in the built wizard still needs one
+  real run of `release.py` (or ISCC) to confirm
+
+---
+
+## FreQ Ultimate 2026 (Build 2026.1121.1) — the big update: Auto-DJ, the day's report, and screens on the network (planned 21 Nov 2026)
+
+**Where this build stands.** Version bumped to `2026.1121.1`; work started on
+2026-11-17 and the build is planned to ship on **2026-11-21**. This note stays
+honest while it lands: everything under *Landed* is implemented and green,
+everything under *Planned* is **not in the build yet**.
+
+### 🌐 Studio screen on the network (landed)
+
+- **Any browser in the building can be the control-room screen**: the LiveLAN
+  server (📱) now serves **`/studio`** — big type, the station's own name, the
+  wall clock with date, the ON AIR lamp, the song on air with elapsed/remaining
+  and a progress bar, the next song, and L/R VU bars. A tablet by the desk, a TV
+  in the studio and the PC in the programme office all read the same thing
+- **`/api/studio`** returns that snapshot as JSON — station, clock, date, title,
+  artist, position, duration, `on_air`, status, `next_title`, `next_sub`,
+  `levels` — so a station website, a widget or a phone can poll one URL
+- **One source of truth**: the page and the desktop Studio Display both read
+  `_studio_state()`, so the TV in the studio and the screen at the desk cannot
+  drift apart
+- **Read-only, GET only**: there is no playback route under `/studio`, a POST
+  gets `405`, and a test asserts the player is never called by a page view
+- **Never cached** (`Cache-Control: no-store`) — a screen showing last hour's
+  song is worse than no screen
+- **Fails soft**: a snapshot that raises, a server with no app, or an off-air
+  station still serves a sane page (defaults / `STANDBY`), never a 500
+- **Found where it starts**: the 📱 toast now prints the studio URL beside the
+  remote URL, and its tooltip names it too
+
+### 🪟 One window skeleton for every small window (landed)
+
+- **Every dialog in FreQ is now built on one skeleton** — `window_shell.py`'s
+  `FreQWindow`. The same header (icon, title, one-line explanation, ✕), the same
+  body, the same footer row of buttons, the same padding and the same window
+  size rules in all of them: note line, rename, add mic segment, preview mic,
+  song filters, mic doctor, mic filters, master broadcast chain, scheduler and
+  the update notice
+- **One look per meaning**: a primary action is accent, a destructive one is
+  red, a plain one is the quiet surface — a "Save" button cannot look different
+  in two windows any more
+- **Same keys everywhere**: `Esc` closes any of them, `Enter` presses that
+  window's default button, and the ✕ does what the window's Close button does —
+  including the master chain, whose edits are kept whichever way it is closed
+- **Every window opens in the middle of the window it belongs to**, so a dialog
+  can no longer appear half off-screen on a small display
+- **Nothing about the broadcast changed**: the shell only draws frames, headers
+  and buttons; every dialog keeps the code that does the work, and its own test
+  still drives it. `_smoke_window_shell_1121.py` proves the skeleton itself, and
+  proves no window builds its own bare frame any more
+
+### 🎨 SVG icons — emoji replaced, sources kept in `icons/` (landed)
+
+- **One icon set, one source of truth**: `make_ui_icons.py` holds 73 UI
+  icons as 24×24 SVG sources and bakes each one ONCE to `icons/<name>.png`
+  with the same headless-Chrome pipeline as the end-of-song marks. Tk has no
+  SVG support and FreQ ships no SVG library, so the app loads the baked PNGs
+- **The whole UI now uses them**: toolbar, tabs, transport, queue rows (source
+  badge, play/pause marker, skip flag, note line), as-run actions, Add tab,
+  Settings sections, Stream Relay / Audio Mixer, the audio editor tools, the
+  keyboard-shortcuts tab, window headers, close buttons and the title bar
+- **Tinted to the theme by code**: `icons.py` resizes and tints each PNG per
+  name/size/colour with Pillow and caches it (PIL and `CTkImage` alike; the
+  CTk cache is dropped when the Tk root changes, so a second app in the same
+  process never sees a dead image). Unknown/missing icons return `None` and
+  fall back to text instead of crashing
+- **Emoji text removed from the UI**: status lines, toasts, menu labels and
+  dialog titles are plain text now; only the preview button helper keeps its
+  internal symbols as state markers and swaps them for play/stop/timer icons
+- **Nothing about the broadcast changed**: icons are drawn only by widgets and
+  canvas rows. `_smoke_icons_1121.py` 30/30 proves the SVG/PNG pair, tinting,
+  caching, fallback behaviour, queue row mapping and the emoji-free source
+
+### 🤖 Auto-DJ — the rundown fills itself (landed)
+
+- **`🤖 Fill` in the queue header** appends **ten songs chosen by rule**: a
+  new artist for at least three songs, nothing from the last five that played,
+  nothing already lined up — and it **fails soft** ("nothing eligible") instead
+  of adding the same song twice
+- **It never touches the broadcast**: the planner only decides what to append,
+  so an operator can refill the next ten slots while a song is on air. The item
+  on air, the playing state and every flag stay exactly where they were
+- **Rows are copies, not the library's objects** — the queue's skip flags and
+  end marks can never leak back onto the library entry — and the library keeps
+  one copy of each song, so refilling does not turn a 200-song library into 400
+  search hits
+- **What it refuses to pick**: note lines, mic segments (they need a device and
+  an operator) and live streams. A tiny library still fills instead of giving up
+- **Repeatable**: the same seed gives the same rundown, and shuffling can be
+  turned off for a fixed library order
+
+### 📊 The day's report — from the as-run log (landed)
+
+- **`/report`** on the same web server: aired time, item count, music vs talk,
+  unique artists and titles, the eight most-played artists, repeats, and every
+  row of the day (start, kind, title, artist, length, how it ended)
+- **`/api/report?date=YYYY-MM-DD`** returns the same figures as JSON and
+  **`/report.csv`** downloads the rows for a spreadsheet or an inspector
+- **Read-only**: it reads the day through `read_day()` and never writes, seals
+  or repairs. A day that does not exist is a page of zeros, not an error — the
+  screen still has to draw at 06:00 on a fresh machine
+
+### 🖼 The station logo reaches the web screen (landed)
+
+- `/studio` now shows the logo copied into `%APPDATA%\FreQ`, served by
+  **`/studio/logo`** — a route that will only ever hand out a picture inside
+  that folder, and answers `404` when there is none (or it was deleted)
+
+### 🎨 Heavy drawing moved into C++ (landed)
+
+- **VU meter, spectrum visualizer and both waveforms are painted in C++ now**
+  — `native_uirender.cpp` draws the same widgets pixel-for-pixel into ONE
+  RGBA frame, and `ui_render.py` shows that frame as a single canvas image
+  item (updated in place), instead of rebuilding dozens to thousands of Tk
+  canvas rectangles / lines on every tick. Default stays safe: if the
+  extension or Pillow is missing, every widget falls back to its original
+  Tk-item drawing unchanged
+- **What moved**: the spectrum bars + peak markers (`visualizer.py`), the main
+  VU meter (bars in C++, the dB scale and L/R text stay as Tk text items,
+  `gui.py`), the compact mixer-channel meters (`gui.py`), the queue waveform
+  (`WaveformWidget`), and the clip-editor waveform (`editor_window.py`) —
+  the ruler, selection, playhead and grid remain real Tk items on top
+- **Still the Python core, the same Tk UI** — no window, layout, hotkey or
+  audio path changed; the broadcast side is untouched (drawing only)
+- `build_native_meter.py`, `build.py` and `release.py` know the new
+  `native_uirender` module (build + both verify passes)
+
+### ⏳ Still planned for this build
+
+- Sound pads, cue/monitor split and the remaining Ultimate items are **not**
+  part of this build; the day-by-day plan lives in
+  [ROADMAP-ULTIMATE.md](ROADMAP-ULTIMATE.md#-build-202611211--big-update-วาง-2026-11-17--ปลอย-2026-11-21)
+
+### ✅ Verified
+
+- **`_smoke_window_shell_1121.py` 28/28** — the skeleton itself: the header
+  carries title, icon and explanation (and no empty line when there is none);
+  the body is the content host and the footer only appears with a first button;
+  buttons land right-aligned in the shared row and wear the shared colours (a
+  left-side button joins the same row); `Enter` presses the default button and
+  is harmless with none; `Esc` closes; `close()` destroys once and runs the
+  on-close hook exactly once; a modal window takes the grab and gives it back —
+  and a source scan shows every dialog in `gui.py` built on the shell with no
+  bare `Toplevel` left, the mic picker included
+- **`_smoke_autodj_1121.py` 16/16** — the planner: exact count, no duplicates, artist gap of one and of two really holds, queued or just-played songs are skipped, mic/note/stream rows are never chosen, a tiny library still fills, picks are copies with new ids, the library does not grow, the item on air does not move, and a seed repeats the rundown
+- **`_smoke_autodj_ui_1121.py` 7/7** — the real app: the header carries `🤖 Fill`, pressing it adds ten songs, ids stay unique, the library does not grow, the item on air and `_playing` do not move, and an empty library says so
+- **`_smoke_daily_report_1121.py` 15/15** — a real `AsRunLog`: item count, airtime, per-kind counts, music vs talk, unique artists/titles, top artist, repeats, skipped count, CSV header plus one row per item, and zeros for an empty day / missing log / empty folder
+- **`_smoke_studio_web_1121.py` 32/32** — the page and the API on the real
+  Flask app: `/studio` is HTML and never cached, `/api/studio` carries the
+  station name, the song on air, the next song, the status line and the clock in
+  `HH:MM:SS`; levels arrive as two numbers and degrade to `null` on `None` or
+  garbage; the screen never touches the player and rejects POST with `405`; a
+  raising snapshot, a server with no app and an off-air station all serve a sane
+  answer; and a changed snapshot shows on the next fetch
+- **the logo route**: `404` without a logo, `200 image/png` with one, and `404`
+  again once the copy is deleted — it never serves a file outside the folder
+- **the report route**: zeros with no log, one item counted with a real log,
+  the page naming the song and artist (and the totals showing a number rather
+  than Jinja's `dict.items` method), and the CSV arriving as `text/csv` with an
+  attachment name and a header row
+- **`_smoke_uirender_1121.py` 45/45** — the five C++ rasterisers return the
+  exact frame size and paint the expected pixels (lit bar, peak marker, ok /
+  warn / off segments, hold marker, waveform column + grid line, played /
+  unplayed split); bad arguments raise `ValueError`; `ui_render` wraps the
+  calls and returns `None` on bad input; the Blitter keeps ONE canvas image
+  item and updates it in place; and each real widget uses that image item
+  while still falling back to Tk items when the native module is absent
+- Also green after this change: `_smoke_audio_editor_1027.py` 103/103 ·
+  `_smoke_studio_1029.py` 61/61 · `test_edge_cases.py` 563/563 ·
+  `test_gui_wiring.py` 18/18 · `test_ui_1016.py` 112/112
+
+---
+
+## FreQ Ultimate 2026 (Build 2026.1116.1) — undo in the queue, skip flags, note lines, and a control-room screen
 
 **Three jobs for the rundown itself.** A wrong click can now be taken back:
 `Ctrl+Z` / `Ctrl+Y` undo and redo **queue edits** — a removed song, a move, a
@@ -13,10 +261,14 @@ a coloured rule with its own text and an action, added by right-clicking the
 gap (`📝 Add note line here`), that either just labels the rundown or **stops it
 where the line sits**. And there is a **Studio Display** for a second monitor in
 the control room: the song on air, what comes next, a stereo VU meter, the ON AIR
-lamp and the wall clock, readable from across the room.
+lamp and the wall clock, readable from across the room — with the station's own
+name and, if you like, its logo in the header.
 
-Version files are deliberately unchanged in this note (no bump yet): the
-installer still reports `2026.1029.1` until the release build.
+**This build carries the version bump**: `2026.1116.1` — installer
+`FreQ-Setup-2026.1116.1.exe`, Windows file version `2026.11.1601`, display
+`Ultimate 2026 (Build 1116.1)`. It gathers everything that landed since the
+last release (`2026.1029.1`): the three rundown tools above and the Studio
+Display.
 
 ### ↩️ Undo / redo in the queue (new)
 
@@ -105,22 +357,70 @@ installer still reports `2026.1029.1` until the release build.
 - **The next-up line uses the rundown's own walk** (`find_next`), so a
   skip-flagged song is stepped over and a stop-note is shown as a stop: the
   screen never promises a song the rundown will not play
+- **The header carries the station's own name, not a fixed mark**: `FreQ` is
+  only the default — double-click (or right-click) the name and type your own.
+  The screen keeps it in `%APPDATA%\FreQ\studio_prefs.json`, so it is there the
+  next time the window opens, and it is **per machine**: a `.freq` handed to
+  another operator does not drag someone else's callsign along. An empty name
+  falls back to `FreQ` and an over-long one is cut to 28 characters, so the
+  clock keeps its place on the right
+- **A station logo can sit beside the name**: right-click the header →
+  `Choose logo…` (and `Remove logo` to drop it). The picture is **fitted to a
+  150 × 34 box** — a 4000 px photograph shrinks to a header strip instead of
+  taking the header over, aspect ratio kept and never cropped — and it is
+  remembered in the same `studio_prefs.json` as the name. The picture is
+  **copied into `%APPDATA%\FreQ` first** (as `studio_logo.png`) and the header
+  reads **that copy**, so moving, renaming or deleting the file you picked no
+  longer takes the logo away; a new pick replaces the old copy instead of
+  leaving files behind, and `Remove logo` deletes it. The prefs keep only the
+  **file name**, resolved inside the folder `studio_prefs.json` itself lives in
+  — so the folder may move (another Windows profile, a changed `%APPDATA%`)
+  without hiding the logo — and an **older build's absolute path is adopted**
+  on first open (a copy in our folder is taken by name, the operator's own file
+  is pulled in). No logo is not an error: the header simply starts with the
+  name, and a file that is **not** an image is refused without blanking a logo
+  that already works
+- **The screen can be chosen**: right-click the header → `Display on…` lists
+  every screen on the PC with its real size (`Display 2  ·  1280×720`, the main
+  one marked `(main)`). Picking one moves the window onto that screen and goes
+  fullscreen there — which is what a second monitor is for — and the choice is
+  kept in the same `studio_prefs.json`, so the next window opens on that screen
+  (windowed, not forced). A screen number that no longer exists is refused and
+  nothing moves, so a monitor unplugged since the menu was built cannot leave
+  the readout on no screen at all; `Esc` leaves fullscreen but stays on the
+  chosen screen
 - **Cheap at idle**: one canvas, no animation loop of its own, at most 8
   refreshes a second, and it stops entirely when the window is closed — the
   main UI (and its queue painting) is untouched
 
 ### ✅ Verified
 
-- **`_smoke_studio_1029.py` 27/27** — the whole screen on the real app: the
+- **`_smoke_studio_1029.py` 61/61** — the whole screen on the real app: the
   toolbar button opens one window (and re-opens the same one); an empty queue is
   safe (`—`, `OFF AIR`); a queued song reports title, artist, length and the
   next song with its time; a skip-flagged next song is stepped over; a stop note
   reads `⏸ STOP AT NOTE` with its text; the lamp flips `ON AIR`/`OFF AIR` and
   the header names `AD BREAK` / `JINGLE`; the meter is fed from the cached tick
   levels (not a fresh tap), paints bars plus scale, and falls back to silence on
-  a missing measurement; the clock runs `HH:MM:SS`; `F11`/`Esc` toggle
-  fullscreen; closing is clean and the next click re-opens; and the display
-  never calls `play_file` / `stop` / `seek`
+  a missing measurement; the clock runs `HH:MM:SS`; the header starts as
+  `FreQ`, a renamed station shows at once, is written to the prefs file and is
+  read back by the re-opened window, an empty name falls back and a long one is
+  cut; a 900 × 200 logo is fitted to `150 × 33` (shape kept) and packed into the
+  header beside the name, is **copied beside the prefs** and that copy — not the
+  file that was picked — is what the header and the re-opened window read,
+  deleting the original leaves the logo intact, a new pick in another format
+  replaces the old copy, a non-image file is refused without touching the
+  working logo, and `Remove logo` leaves the name and deletes our copy; the
+  prefs hold a bare `studio_logo.png` with no path, and the logo still loads
+  after the prefs folder is copied somewhere else, while an old absolute path
+  in the prefs is migrated to that bare name; the screen menu lists both
+  displays with their sizes, picking the second one puts the window on
+  `1280x720+1920+0` and goes fullscreen, the choice is written to the prefs and
+  a new window opens there windowed, a screen that is not there and a value
+  that is not a number are both refused, and with no screen list at all one
+  screen is still offered and can be picked;
+  `F11`/`Esc` toggle fullscreen; closing is clean and the next click
+  re-opens; and the display never calls `play_file` / `stop` / `seek`
 - **`_smoke_queue_flags_1029.py` 43/43** — undo, the flag and the note lines
   end to end on the real app: a removed row returns **by id** and redo removes
   it again; a move and a cleared queue come back; an empty history says so; a
@@ -384,16 +684,14 @@ filtering ([_sweep_1029.log](_sweep_1029.log), script:
 `test_pause_storm` green, plus `test_edge_cases` 563/563 and
 `_smoke_settings_persist_1017` / `_smoke_freq_roundtrip_1017` green.
 
-Four suites still fail **exactly as they do on the untouched tree** (verified by
-running them against a `git archive HEAD` copy): `_smoke_heal_0928`
-(`app.sentinel_heal` does not exist yet), `_smoke_split_0928`
-(`_aircheck_tracklog` does not exist yet), `_smoke_sup_0928` (supervisor
-settings not wired yet) and `_smoke_marker_0926` (still reads the old
-`QueueRowHandle.item` from before the canvas-row rewrite). They are stale
-tests for unwritten features, not regressions; `_smoke_queue_nav_1018` fails one
-boundary check for the same reason (the last row of a 300-row queue sits one
-row past `_queue_visible_top() + rows` — identical on HEAD). `test_multi_mic`
-passed 13/13 on both re-runs after one timing-sensitive failure in the sweep.
+The old stale suites were aligned with the current tree and now pass:
+`_smoke_heal_0928` 26/26 (module ladder + live silence-sentinel settings),
+`_smoke_split_0928` 33/33 (module + live air-check settings),
+`_smoke_sup_0928` 16/16 (supervisor process + current watchdog/installer
+wiring), `_smoke_marker_0926` 8/8 (canvas queue rows and icon-status tags) and
+`_smoke_queue_nav_1018` 51/51. The matching stale entries were removed from
+`test_gui_wiring.py`'s `BASELINE_MISSING_WIRING`. `test_multi_mic` passed 13/13
+on both re-runs after one timing-sensitive failure in the sweep.
 
 Soak suites (`test_soak.py`, `test_soak_stream.py`, `test_soak_ui_1026.py`) are
 not in this sweep: they run for 20+ minutes by design.

@@ -1,0 +1,46 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+PASS: keys_tab declares a deselect action bound to Ctrl+D — ('Deselect (queue)', 'Ctrl+D', 'ban')
+  💾  Saved → radio_queue.freq
+  ✅  Added: Song 0 — Tester
+  ✅  Added: Song 1 — Tester
+  ✅  Added: Song 2 — Tester
+  ✅  Added: Song 3 — Tester
+  ✅  Added: Song 4 — Tester
+  ✅  Added: Song 5 — Tester
+PASS: queue has rows to work with — 6 row widget(s)
+PASS: selection state starts empty
+PASS: Keys tab lists the Deselect row (rebindable / resettable)
+PASS: clicking a row selects exactly that row — selected=2 sel=[2]
+PASS: Shift+click builds the range 2..4 in order — [2, 3, 4]
+PASS: Shift+Down extends the real range (no TypeError) — [2, 3, 4, 5]
+PASS: Shift+Up shrinks the range back from its far end — [2, 3, 4]
+PASS: legacy single-select helper reads the range end safely — 4
+PASS: Filter button is shown while something is selected — manager='pack'
+PASS: empty-space click is bound on the background widgets
+PASS: click on empty playlist space deselects everything — selected=None sel=[]
+PASS: the queue is drawn on a single canvas
+PASS: that canvas is bound once for all rows
+PASS: the canvas spans the whole list (6 rows × row pitch) — 498
+PASS: only the visible cards exist as canvas items — items=48
+PASS: no queue row is a Tk widget any more — {0: 'QueueRowHandle', 1: 'QueueRowHandle', 2: 'QueueRowHandle', 3: 'QueueRowHandle', 4: 'QueueRowHandle', 5: 'QueueRowHandle'}
+PASS: a click anywhere on a row (its text included) selects it — [0]
+PASS: re-selected a range before the shortcut — [1, 2, 3]
+PASS: Ctrl+D is registered as a Tk key sequence — if {"[1711499754944<lambda> %# %b %f %h %k %
+PASS: the old lowercase '<ctrl-d>' spelling is rejected by Tk (why the shortcut never fired)
+PASS: Ctrl+D clears the selection — selected=None sel=[]
+PASS: deselect reports False when there is nothing selected
+PASS: deselect reports True for a real selection
+PASS: deselect keeps the queue and its rows untouched (no rebuild) — rows=6 queue=6
+PASS: anchor is dropped too (no stale shift anchor)
+PASS: Filter button hides after deselect — manager=''
+PASS: rebinding deselect to Ctrl+Shift+D binds the new combo
+PASS: the OLD Ctrl+D binding is gone after the rebind (no stale shortcut)
+PASS: restoring Ctrl+D works again after the round trip — []
+  🔀  Moved 'Song 2 — Tester' from 2 → 3
+  🔀  Moved 'Song 1 — Tester' from 1 → 2
+PASS: moving a selected block keeps a valid ordered selection — selected=2 sel=[2, 3]
+  🗑️  Removed: Song 2 — Tester
+  🗑️  Removed: Song 1 — Tester
+PASS: removing the selected block clears the selection — queue=4 sel=[]
+
+32/32 passed

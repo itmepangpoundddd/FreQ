@@ -1,0 +1,13 @@
+  ✅ normal child → supervisor exits 0 — rc=0 in 2.1s
+  ✅ normal child → no restart happened — [08:21:06] child exited cleanly (rc=0) ? bye
+  ✅ clean-stop marker → supervisor exits 0 (no restart) — rc=0 in 2.1s
+  ✅ hang child → supervisor exits 0 after recovery — rc=0 in 5.3s
+  ✅ hang child → exactly one kill+restart — kills=1 restarts=1
+  ✅ hang child → stall was DETECTED via heartbeat
+  ✅ crash loop → supervisor gives up rc=3 — rc=3 in 2.2s
+  ✅ crash loop → restarts capped at MAXR — restarts=1 (MAXR=2 → 1)
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  ✅ real watchdog writes a live heartbeat file — mtime 1798593678.3 → 1798593680.8
+  ✅ watchdog stop() writes the clean-stop marker — content='0'
+
+summary: 10/10 passed

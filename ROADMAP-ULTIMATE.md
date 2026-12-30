@@ -28,6 +28,41 @@
 
 ---
 
+## 📅 Build 2026.1121.1 — Big update (วาง 2026-11-17 · ปล่อย 2026-11-21)
+
+> เป้าหมาย: รุ่นใหญ่ที่คนใช้รู้สึกได้ — **จอห้องส่งออกสู่เครือข่าย** (ทีวี/แท็บเล็ตในตึกดูได้)
+> พร้อม API now-playing ให้เว็บสถานีดึงไปใช้
+
+### ขอบเขตรอบนี้
+
+| # | งาน | รายละเอียด | เกณฑ์ผ่าน | สถานะ |
+|---|---|---|---|---|
+| **D1** | **Studio screen บนเครือข่าย** | LiveLAN เสิร์ฟ `/studio` (หน้าใหญ่ อ่านจากทีวี/แท็บเล็ต) + `/api/studio` (JSON snapshot เดียวกับหน้าต่างเดสก์ท็อป) · GET only · `no-store` · fail soft | `_smoke_studio_web_1121.py` เขียว · ไม่มี route สั่งเล่น · หน้าต่างกับหน้าเว็บอ่าน `_studio_state()` ตัวเดียวกัน | ✅ **ส่งแล้ว (17 พ.ย.)** |
+| **D2** | **โลโก้ขึ้นหน้าเว็บ** | เสิร์ฟโลโก้ที่ก๊อปไว้ใน `%APPDATA%\FreQ` ผ่าน route อ่านอย่างเดียว + แสดงในหัวหน้า `/studio` | โลโก้ขึ้นในหน้าเว็บ · ไม่มีไฟล์นอกโฟลเดอร์ถูกเสิร์ฟ | ✅ **ส่งแล้ว (17 พ.ย.)** |
+| **D3** | **Auto-DJ เติมคิวตามกฎ** | `autodj.py` — planner ล้วน (ไม่แตะ player): artist gap, ข้ามเพลงล่าสุด, ไม่เอา note/mic/stream, แถวเป็นสำเนา id ใหม่ · ปุ่ม `🤖 Fill` ในหัวคิว | `_smoke_autodj_1121.py` 16/16 · `_smoke_autodj_ui_1121.py` 7/7 | ✅ **ส่งแล้ว (17 พ.ย.)** |
+| **D3b** | **รายงานประจำวัน** | `daily_report.py` + `/report`, `/api/report`, `/report.csv` จาก as-run log (อ่านอย่างเดียว) | `_smoke_daily_report_1121.py` 15/15 · web smoke 32/32 | ✅ **ส่งแล้ว (17 พ.ย.)** |
+| **D3c** | **Now-playing widget + ลิงก์ผู้ฟัง** | ป้าย "กำลังออกอากาศ" สำหรับเว็บสถานี (iframe/JS บรรทัดเดียว) บน `/api/studio` | วางในหน้า HTML ทดสอบแล้วขึ้นชื่อเพลงจริง | ⏳ 19 พ.ย. |
+| **D3d** | **เลือกจอ Studio Display** | เมนู `Display on…` ในหัวหน้าต่าง (ใช้ `EnumDisplayMonitors` อ่านจอจริง) เลือกจอแล้วย้าย+เต็มจอที่จอนั้น · จำจอไว้ใน `studio_prefs.json` | `_smoke_studio_1029.py` 61/61 | ✅ **ส่งแล้ว (17 พ.ย.)** |
+| **D3e** | **หน้าต่างย่อยใช้โครงเดียว** | `window_shell.py` (`FreQWindow`): header/body/footer มาตรฐาน + Esc/Enter + กลางจอพ่อ · แปลง dialog ทั้ง 9 ตัวใน `gui.py` + `MicPreviewDialog` | `_smoke_window_shell_1121.py` 28/28 · `test_edge_cases.py` 563/563 | ✅ **ส่งแล้ว (17 พ.ย.)** |
+| **D3f** | **ย้ายส่วนวาดหนักไป C++** | `native_uirender.cpp` วาด VU meter · mixer meter · spectrum visualizer · waveform ใน explorer/queue เป็น RGBA ก้อนเดียว แล้ว Tk แสดงเป็น image item เดียว · โค้ด Tk เดิมยังเป็น fallback | `_smoke_uirender_1121.py` 45/45 · `_smoke_audio_editor_1027.py` 103/103 | ✅ **ส่งแล้ว (17 พ.ย.)** |
+| **D3g** | **เปลี่ยนอีโมจิเป็นไอคอน SVG** | `make_ui_icons.py` + `icons/` (SVG ต้นฉบับ 73 ไอคอน + PNG ที่ bake ครั้งเดียว) · `icons.py` รองรับ tint/resize/cache · ทุกหน้าจอใช้ `CTkImage`/`PhotoImage` แทนอีโมจิ | `_smoke_icons_1121.py` 30/30 · `test_edge_cases.py` 563/563 · `test_ui_1016.py` 112/112 | ✅ **ส่งแล้ว (17 พ.ย.)** |
+| **D4** | **ปิดงานคุณภาพ** | sweep ทั้งชุด + suite ใหม่เข้า runner + `test_gui_wiring.py` | ทุกชุด rc=0 | ⏳ 20 พ.ย. |
+| **D5** | **ปล่อย 2026.1121.1** | build → installer → commit/push → GitHub release | `version.txt` = `installer.iss` = `2026.1121.1` · `git status` ว่าง | ⏳ 21 พ.ย. |
+
+### กติกาที่ไม่เปลี่ยน
+
+- ฟีเจอร์ใหม่ default ปิด / อ่านอย่างเดียว · ถ้าแตะเสียงได้ต้องมีเทสต์ structural กันไว้
+- ทุกอย่างที่เพิ่มต้องมี suite ของตัวเองและเข้า `_run_all_checks_1020.sh` / `_sweep_1029_runner.sh`
+- เลขเวอร์ชันใน RELEASENOTES ต้องตรงกับ `installer.iss` (`release.py --sync-version` ตรวจให้)
+
+### ความเสี่ยงที่จดไว้
+
+- LiveLAN ผูกกับ Flask/พอร์ต 5050 — route ใหม่ต้องไม่ทำให้ตัวควบคุมเดิมล้ม (มีเทสต์คุมฝั่ง snapshot ที่ raise แล้ว)
+- หน้า `/studio` เปิดค้างไว้จะ poll ทุก 1 วิ — ต้องเบา (ตอนนี้แค่คัดลอก snapshot ที่หน้าต่างคำนวณไว้แล้ว)
+- รายการที่ยังไม่ทำ (sound pads, cue split, voice tracking) **ไม่อยู่ในรอบนี้** ตามขอบเขตด้านบน
+
+---
+
 ## 📅 Build 2026.1019.2 — As-run log + ไฟล์เพลย์ลิสต์ (New / Import)
 
 > งานเล็กที่ปิดช่อง “ทำไมต้องเปิดไฟล์หนึ่งทิ้งอีกไฟล์”: หัวโปรแกรมมีปุ่มสร้างเพลย์ลิสต์ใหม่

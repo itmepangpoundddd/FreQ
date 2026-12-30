@@ -66,14 +66,10 @@ BASELINE_ANNOTATION_ONLY: dict[str, str] = {
 }
 
 # G2: app attributes the GUI smokes assert on that gui.py does not define yet.
-BASELINE_MISSING_WIRING: dict[str, str] = {
-    "sentinel_heal": "1017.1 Q1 — Sentinel self-heal not wired into gui yet",
-    "sentinel_heal_mode_var": "1017.1 Q1 — heal mode dropdown not built yet",
-    "_on_sentinel_mode_change": "1017.1 Q1 — heal mode handler not built yet",
-    "aircheck_split_var": "1017.1 Q2 — air-check split checkbox not built yet",
-    "_aircheck_tracklog": "1017.1 Q2 — TrackLog not constructed in gui yet",
-    "_aircheck_note_track": "1017.1 Q2 — TrackLog tagging hook not built yet",
-}
+# (The old heal/split module-level entries were removed when those smokes were
+# aligned with the current tree: they now check the live silence-sentinel and
+# air-check settings instead of the unwired features.)
+BASELINE_MISSING_WIRING: dict[str, str] = {}
 
 # Attributes every RadioApp has through Tk/CTk itself (not wired by us).
 INHERITED_ATTRS = {

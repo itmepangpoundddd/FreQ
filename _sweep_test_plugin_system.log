@@ -1,0 +1,90 @@
+plugin broken_syntax.py failed to load: invalid syntax (broken_syntax.py, line 1)
+plugin bad failed in on_start
+Traceback (most recent call last):
+  File "C:\Users\SocieticsTv\Documents\SFM\SFM\plugin_system.py", line 219, in _run_hooks
+    hook(self._ctx, **payload)
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\SOCIET~1\AppData\Local\Temp\freq_plugin_test_ja0pghiq\bad.py", line 2, in on_start
+    raise RuntimeError('boom')
+RuntimeError: boom
+plugin flaky failed in on_track_finished
+Traceback (most recent call last):
+  File "C:\Users\SocieticsTv\Documents\SFM\SFM\plugin_system.py", line 219, in _run_hooks
+    hook(self._ctx, **payload)
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\SOCIET~1\AppData\Local\Temp\freq_plugin_test_r9vng6fj\flaky.py", line 4, in on_track_finished
+    raise ValueError('always fails')
+ValueError: always fails
+plugin flaky failed in on_track_finished
+Traceback (most recent call last):
+  File "C:\Users\SocieticsTv\Documents\SFM\SFM\plugin_system.py", line 219, in _run_hooks
+    hook(self._ctx, **payload)
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\SOCIET~1\AppData\Local\Temp\freq_plugin_test_r9vng6fj\flaky.py", line 4, in on_track_finished
+    raise ValueError('always fails')
+ValueError: always fails
+plugin flaky failed in on_track_finished
+Traceback (most recent call last):
+  File "C:\Users\SocieticsTv\Documents\SFM\SFM\plugin_system.py", line 219, in _run_hooks
+    hook(self._ctx, **payload)
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\SOCIET~1\AppData\Local\Temp\freq_plugin_test_r9vng6fj\flaky.py", line 4, in on_track_finished
+    raise ValueError('always fails')
+ValueError: always fails
+plugin flaky disabled after 3 consecutive failures
+plugin moody failed in on_start
+Traceback (most recent call last):
+  File "C:\Users\SocieticsTv\Documents\SFM\SFM\plugin_system.py", line 219, in _run_hooks
+    hook(self._ctx, **payload)
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\SOCIET~1\AppData\Local\Temp\freq_plugin_test_bst3x8mr\moody.py", line 5, in on_start
+    raise RuntimeError('first time fails')
+RuntimeError: first time fails
+
+=== Plugin SDK suite (observe-only v1) ===
+
+  ✅ [load] valid plugin loaded
+  ✅ [load] version read from constants
+  ✅ [load] on_start hook ran and ctx.log worked
+  ✅ [load] broken plugin skipped, app survives
+  ✅ [load] load error surfaced in status
+  ✅ [load] only .py files, _-prefixed ignored
+  ✅ [ctx] emit returns a dispatcher thread
+  ✅ [ctx] hook wrote its payload
+  ✅ [ctx] song data arrives intact
+  ✅ [ctx] snapshot carries plugin_api
+  ✅ [ctx] ctx.notify reaches the app sink
+  ✅ [ctx] even a broken snapshot returns plugin_api
+  ✅ [fail] other plugin still ran after one crashed
+  ✅ [fail] error counted, plugin still enabled (1st failure)
+  ✅ [fail] hook called exactly 3 times then auto-disabled
+  ✅ [fail] plugin disabled after 3 consecutive failures
+  ✅ [fail] consecutive counter capped at threshold
+  ✅ [fail] success resets the consecutive counter
+  ✅ [dispatch] emit returns before the hook finishes
+  ✅ [dispatch] unknown event returns None
+  ✅ [dispatch] event outside HOOKS never dispatched
+  ✅ [state] set_enabled flips the map
+  ✅ [state] status never leaks module objects
+  ✅ [state] status rows are JSON-safe primitives
+  ✅ [state] load_all twice does not duplicate
+  ✅ [observe-only] SDK imports no playback module
+  ✅ [observe-only] PluginContext surface is notify/log/snapshot only
+  ✅ [observe-only] manager exposes no playback-shaped method
+  ✅ [gui] SDK imported
+  ✅ [gui] on_start fired after load
+  ✅ [gui] on_track_started passes _song_info dict
+  ✅ [gui] on_track_finished passes _song_info dict
+  ✅ [gui] _song_info returns a plain dict copy
+  ✅ [gui] destroy fires on_shutdown with a join timeout
+  ✅ [gui] plugin notify goes to the status line
+  ✅ [gui-panel] panel rebuilds plugin rows
+  ✅ [gui-panel] per-plugin switch handler
+  ✅ [gui-panel] Reload rescans the folder
+  ✅ [gui-panel] Open folder button wired
+  ✅ [gui-panel] panel refreshed at build + restore
+  ✅ [gui-panel] switch state persists in .freq collect
+  ✅ [gui-panel] .freq restore applies enabled map
+  ✅ [gui-panel] restore refreshes only when the panel exists
+
+=== Summary: 43/43 passed — all green ✅

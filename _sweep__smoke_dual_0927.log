@@ -1,0 +1,19 @@
+PASS: start refuses empty endpoint
+PASS: start refuses bogus endpoint
+PASS: stats expose error after failure
+PASS: double stop is a safe no-op
+PASS: resampler keeps duration — 44100 vs 44100
+PASS: resampler keeps frequency (zero crossings) — in=439 out=439
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.6)
+  💾  Saved → radio_queue.freq
+PASS: dual dropdown exists
+PASS: dual dropdown defaults to Off
+PASS: selecting Off is a safe no-op
+PASS: dual list has devices beyond Off — ['Off', 'Default', 'Speakers (Mixer Audio)']
+PASS: settings persist carries dual_output — {'enabled': False, 'endpoint': '', 'volume_pct': 100}
+PASS: restore with disabled flag is a no-op
+PASS: dragging dual volume never opens the OS settings app — startfile called with []
+PASS: dragging dual volume still drives label + mirror volume — label='200%' vol=2.0
+PASS: the manual picker still opens when asked (once) — ['ms-settings:sound']
+
+15/15 passed

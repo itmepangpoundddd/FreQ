@@ -1,4 +1,4 @@
-; ═══════════════════════════════════════════════════════════════
+﻿; ═══════════════════════════════════════════════════════════════
 ; FreQ — Radio Playlist Manager
 ; Modern Installer with Inno Setup 6.x
 ;
@@ -9,14 +9,14 @@
 ; MyAppVersion is the bare sortable release id (tags, installer filename):
 ;   Ultimate era: yyyy.mmdd.round = year, Build month+day, update round
 ;   Legacy era:   MAJOR.MINOR.PATCH[-SUFFIX]
-#define MyAppVersion "2026.1029.2"
+#define MyAppVersion "2026.1230.1"
 ; Windows file metadata (VersionInfoVersion) must be strictly numeric —
 ; release.py --set-version mirrors MyAppVersion into this define
 ; automatically (Ultimate 2026.0924.1 -> 2026.9.241).
-#define MyAppVersionNumeric "2026.10.2902"
+#define MyAppVersionNumeric "2026.12.3001"
 ; Human-facing branding shown in the installer wizard, Add/Remove Programs
 ; and the splash — mirrored by release.py --set-version automatically.
-#define MyAppVersionDisplay "Ultimate 2026 (Build 1029.2)"
+#define MyAppVersionDisplay "Ultimate 2026 (Build 1230.1)"
 #define MyAppPublisher "SocieticsTv Broadcasting & Network"
 #define MyAppURL "https://github.com/SocieticsTv/freq"
 #define MyAppExeName "FreQ.exe"
@@ -135,6 +135,11 @@ Source: "visualizer.py"; DestDir: "{app}\src"; Flags: ignoreversion
 Source: "freq_supervisor.py"; DestDir: "{app}\src"; Flags: ignoreversion
 Source: "sentinel_heal.py"; DestDir: "{app}\src"; Flags: ignoreversion
 Source: "studio_display.py"; DestDir: "{app}\src"; Flags: ignoreversion
+Source: "player_bar.py"; DestDir: "{app}\src"; Flags: ignoreversion
+Source: "ui_render.py"; DestDir: "{app}\src"; Flags: ignoreversion
+Source: "window_shell.py"; DestDir: "{app}\src"; Flags: ignoreversion
+Source: "autodj.py"; DestDir: "{app}\src"; Flags: ignoreversion
+Source: "daily_report.py"; DestDir: "{app}\src"; Flags: ignoreversion
 Source: "requirements.txt"; DestDir: "{app}\src"; Flags: ignoreversion
 
 ; The C++ sources of the audio extensions, plus the script that builds them:
